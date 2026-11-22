@@ -79,13 +79,19 @@ type Watcher struct {
 	lookPath func(string) (string, error)
 	list     func(ctx context.Context) ([]container, error)
 	stats    func([]container) map[string]*ContainerStats
+	instance func(ctx context.Context) (limaInstance, bool)
 
 	poke chan struct{}
 
 	mu sync.Mutex
 	// containers is the last good list. It is replaced, never modified, so
 	// a reader may keep the slice after dropping the mutex.
-	containers    []container
+	containers []container
+	// lima is the Lima instance behind the Docker context, resolved in the
+	// same refresh as containers and kept and dropped together with it, so
+	// Enrich judges Lima's forwarders against the context the list came from
+	// without running docker itself.
+	lima          limaRef
 	statsCache    map[string]*ports.DockerStatsEntry
 	statsWantedAt time.Time
 	// seen is the port set of the last Enrich, for spotting new ports.
@@ -101,6 +107,14 @@ type Watcher struct {
 	lastErr     error
 }
 
+// limaRef is a resolved Lima instance, or none.
+type limaRef struct {
+	inst limaInstance
+	ok   bool
+}
+
+func (r limaRef) get() (limaInstance, bool) { return r.inst, r.ok }
+
 // NewWatcher builds a Watcher. It does nothing until Run.
 func NewWatcher(o WatcherOptions) *Watcher {
 	w := &Watcher{
@@ -112,6 +126,7 @@ func NewWatcher(o WatcherOptions) *Watcher {
 		lookPath: exec.LookPath,
 		list:     listContainersCtx,
 		stats:    statsFor,
+		instance: currentLimaInstance,
 		poke:     make(chan struct{}, 1),
 	}
 	if w.interval <= 0 {
@@ -152,10 +167,11 @@ func (w *Watcher) Poke() {
 }
 
 // Enrich stamps container data from the cached list onto pp and pokes the
-// watcher. It never runs a docker command.
+// watcher. It never runs a docker command: the Lima instance it checks
+// forwarders against is the one cached with the list.
 func (w *Watcher) Enrich(pp []ports.ListeningPort) {
 	w.mu.Lock()
-	containers := w.containers
+	containers, lima := w.containers, w.lima
 	published := publishedPorts(containers)
 	seen := make(map[int]bool, len(pp))
 	for i := range pp {
@@ -170,7 +186,7 @@ func (w *Watcher) Enrich(pp []ports.ListeningPort) {
 	w.seen = seen
 	w.mu.Unlock()
 
-	enrichFrom(pp, containers)
+	enrichFrom(pp, containers, lima.get)
 	w.Poke()
 }
 
@@ -210,8 +226,9 @@ func (w *Watcher) due() bool {
 	return w.urgent || w.lastAttempt.IsZero() || now.Sub(w.lastAttempt) >= w.interval
 }
 
-// refresh runs one `docker ps` (and the stats, when wanted) and records the
-// outcome. It is only ever called from Run, so two never overlap.
+// refresh runs one `docker ps` (and the stats, when wanted), resolves the Lima
+// instance behind the current Docker context, and records the outcome. It is
+// only ever called from Run, so two never overlap.
 func (w *Watcher) refresh(ctx context.Context) {
 	w.mu.Lock()
 	w.urgent = false // a request arriving during this refresh asks for another
@@ -243,15 +260,31 @@ func (w *Watcher) refresh(ctx context.Context) {
 		return
 	}
 
+	// Only an ssh or limactl row on a published port asks for the instance,
+	// so a list that publishes nothing needs no lookup. A lookup that fails
+	// or times out counts as "not Lima": the cached list still serves every
+	// other forwarder, and Lima's ports read as native until the next
+	// refresh, which is the safe side for issue #95.
+	var lima limaRef
+	if len(publishedPorts(containers)) > 0 {
+		ictx, cancel := context.WithTimeout(ctx, w.timeout)
+		lima.inst, lima.ok = w.instance(ictx)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+	}
+
 	var st map[string]*ports.DockerStatsEntry
 	if wantStats {
 		st = statsEntries(w.stats(containers))
 	}
-	w.succeed(containers, st)
+	w.succeed(containers, lima, st)
 }
 
-// fail records a failed attempt: keep the last good list, stop serving stats
-// and wait out the next backoff step.
+// fail records a failed attempt: keep the last good list and the Lima
+// instance that came with it, stop serving stats and wait out the next
+// backoff step.
 func (w *Watcher) fail(err error) {
 	w.mu.Lock()
 	w.failures++
@@ -269,16 +302,17 @@ func (w *Watcher) fail(err error) {
 	}
 }
 
-// succeed records a good list and resets the backoff.
-func (w *Watcher) succeed(containers []container, st map[string]*ports.DockerStatsEntry) {
+// succeed records a good list and its Lima instance and resets the backoff.
+func (w *Watcher) succeed(containers []container, lima limaRef, st map[string]*ports.DockerStatsEntry) {
 	w.mu.Lock()
 	was, failures := w.state, w.failures
 	w.state = healthOK
 	w.failures = 0
 	w.retryAt = time.Time{}
 	w.lastErr = nil
-	changed := !reflect.DeepEqual(w.containers, containers)
+	changed := !reflect.DeepEqual(w.containers, containers) || w.lima != lima
 	w.containers = containers
+	w.lima = lima
 	w.statsCache = st
 	w.mu.Unlock()
 
@@ -300,6 +334,7 @@ func (w *Watcher) absent() {
 	w.retryAt = time.Time{}
 	w.lastErr = nil
 	w.containers = nil
+	w.lima = limaRef{}
 	w.statsCache = nil
 	w.mu.Unlock()
 

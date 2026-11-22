@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,7 +62,9 @@ const minTruncatedName = 8
 //
 // Lima and Colima forward through processes that any other Lima VM, or any
 // ssh, could also be running, so those count only when they belong to the
-// instance behind the current Docker context, which lima resolves.
+// instance behind the current Docker context, which lima returns. In the
+// daemon that is the instance the Watcher cached with its container list; only
+// the one-shot CLI path looks it up on the spot.
 func heldByForwarder(p *ports.ListeningPort, lima func() (limaInstance, bool)) bool {
 	name := p.Process
 	if name == "" {
@@ -107,18 +110,26 @@ func (l limaInstance) holdsSSHMaster(command string) bool {
 // Colima 0.10.3: the agent runs as `limactl hostagent --pidfile <dir>/ha.pid
 // --socket <dir>/ha.sock ... <instance>`, which lsof reports as "limactl", and
 // with `--port-forwarder grpc` it holds the published ports. Another Lima VM
-// has its own agent, so the instance name and the agent's paths must match.
+// has its own agent, so the instance name must match, at least one of the
+// agent's --pidfile and --socket must sit in the instance directory, and none
+// may sit anywhere else. The name alone is not enough: any process can be
+// started as `limactl hostagent ... colima`.
 func (l limaInstance) holdsHostAgent(command string) bool {
 	args := strings.Fields(command)
 	if len(args) < 3 || !isLimactl(args[0]) || args[1] != "hostagent" || args[len(args)-1] != l.name {
 		return false
 	}
+	inDir := false
 	for i := 2; i+1 < len(args)-1; i++ {
-		if (args[i] == "--pidfile" || args[i] == "--socket") && filepath.Dir(args[i+1]) != l.dir {
+		if args[i] != "--pidfile" && args[i] != "--socket" {
+			continue
+		}
+		if filepath.Dir(args[i+1]) != l.dir {
 			return false
 		}
+		inDir = true
 	}
-	return true
+	return inDir
 }
 
 // limaInstanceFor maps a Docker endpoint to the Lima instance serving it, from
@@ -167,16 +178,16 @@ func isLimaInstanceDir(dir string) bool {
 }
 
 // currentDockerHost returns the endpoint of the current Docker context, the
-// one the container list came from. `docker context inspect` reads the CLI's
-// configuration only, so it answers while the daemon is wedged. It is a
-// variable so tests can answer for it.
-var currentDockerHost = func() string {
+// one the container list came from, or "" when it cannot tell. It runs
+// `docker context inspect` unless DOCKER_HOST is set, so it is only called
+// where a docker command may run: the Watcher's background refresh and the
+// one-shot CLI path, never a daemon scan. It is a variable so tests can answer
+// for it.
+var currentDockerHost = func(ctx context.Context) string {
 	if host := os.Getenv("DOCKER_HOST"); host != "" {
 		return host
 	}
-	cmd, stop := cli("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
-	defer stop()
-	out, err := cmd.Output()
+	out, err := command(ctx, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
 	if err != nil {
 		return ""
 	}
@@ -185,9 +196,13 @@ var currentDockerHost = func() string {
 
 // currentLimaInstance is the Lima instance behind the current Docker context,
 // if there is one.
-func currentLimaInstance() (limaInstance, bool) {
-	return limaInstanceFor(currentDockerHost())
+func currentLimaInstance(ctx context.Context) (limaInstance, bool) {
+	return limaInstanceFor(currentDockerHost(ctx))
 }
+
+// noLima is the lookup for when Docker is known not to run on Lima, or no
+// instance has been resolved.
+func noLima() (limaInstance, bool) { return limaInstance{}, false }
 
 // isSSH reports whether a scanner's process name is ssh. Read from the
 // retitled command line instead, the first word is "ssh:".

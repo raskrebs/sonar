@@ -1,8 +1,11 @@
 package docker
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -98,6 +101,12 @@ func TestHeldByForwarder(t *testing.T) {
 		{"another instance's host agent", ports.ListeningPort{Process: "limactl", Command: strings.ReplaceAll(agent, "colima", "colima-dev")}, current, false},
 		{"same name, other LIMA_HOME", ports.ListeningPort{Process: "limactl", Command: strings.ReplaceAll(agent, "/Users/me/.colima/_lima/", "/Users/me/.lima/")}, current, false},
 		{"limactl, not the host agent", ports.ListeningPort{Process: "limactl", Command: "limactl shell colima"}, current, false},
+		// The instance name alone does not make a host agent this instance's.
+		{"host agent with neither --pidfile nor --socket", ports.ListeningPort{Process: "limactl", Command: "limactl hostagent colima"}, current, false},
+		{"host agent with other flags only", ports.ListeningPort{Process: "limactl", Command: "limactl hostagent --guestagent /tmp/ga.gz colima"}, current, false},
+		{"host agent with only --pidfile", ports.ListeningPort{Process: "limactl", Command: "limactl hostagent --pidfile /Users/me/.colima/_lima/colima/ha.pid colima"}, current, true},
+		{"host agent with only --socket", ports.ListeningPort{Process: "limactl", Command: "limactl hostagent --socket /Users/me/.colima/_lima/colima/ha.sock colima"}, current, true},
+		{"host agent with one path elsewhere", ports.ListeningPort{Process: "limactl", Command: "limactl hostagent --pidfile /Users/me/.colima/_lima/colima/ha.pid --socket /tmp/ha.sock colima"}, current, false},
 		{"host agent, Docker not on Lima", ports.ListeningPort{Process: "limactl", Command: agent}, none, false},
 		{"limactl without a command line", ports.ListeningPort{Process: "limactl"}, current, false},
 	}
@@ -118,14 +127,14 @@ func TestEnrichSkipsAPortANativeProcessHolds(t *testing.T) {
 	containers := parsePS([]byte("itest-web-1\tnginx:itest\t0.0.0.0:3000->80/tcp\tweb\titestproj\t/src/app\n"))
 
 	native := []ports.ListeningPort{{Port: 3000, PID: 501, Process: "node", Type: ports.PortTypeUser}}
-	enrichFrom(native, containers)
+	enrichFrom(native, containers, noLima)
 	if p := native[0]; p.Type == ports.PortTypeDocker || p.DockerContainer != "" || p.DockerImage != "" ||
 		p.DockerComposeProject != "" || p.DockerComposeService != "" || p.DockerContainerPort != 0 {
 		t.Errorf("a port node holds was stamped from the cached list: %+v", p)
 	}
 
 	forwarded := []ports.ListeningPort{{Port: 3000, PID: 77, Process: "com.docke"}}
-	enrichFrom(forwarded, containers)
+	enrichFrom(forwarded, containers, noLima)
 	p := forwarded[0]
 	if p.Type != ports.PortTypeDocker || p.DockerContainer != "itest-web-1" || p.DockerImage != "nginx:itest" ||
 		p.DockerComposeService != "web" || p.DockerComposeProject != "itestproj" ||
@@ -146,7 +155,7 @@ func TestEnrichKeepsLimaForwardedPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	origHost := currentDockerHost
-	currentDockerHost = func() string { return "unix://" + filepath.Join(home, "default", "docker.sock") }
+	currentDockerHost = func(context.Context) string { return "unix://" + filepath.Join(home, "default", "docker.sock") }
 	t.Cleanup(func() { currentDockerHost = origHost })
 
 	commands := map[int]string{
@@ -171,7 +180,7 @@ func TestEnrichKeepsLimaForwardedPorts(t *testing.T) {
 		{Port: 3000, PID: 80, Process: "limactl"},
 		{Port: 3003, PID: 81, Process: "ssh"}, // another Colima profile's VM
 	}
-	enrichFrom(pp, containers)
+	enrichFrom(pp, containers, func() (limaInstance, bool) { return currentLimaInstance(context.Background()) })
 
 	if len(asked) != 1 || strings.Join(asked[0], ",") != "77,78,80,81" {
 		t.Errorf("ps was asked for %v, want one call for 77,78,80,81", asked)
@@ -222,5 +231,78 @@ func TestLimaInstanceFor(t *testing.T) {
 		if ok != c.ok || got != c.want {
 			t.Errorf("%s: limaInstanceFor(%q) = %+v, %v; want %+v, %v", c.label, c.host, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+// fakeDockerOnPath puts a `docker` shell script first on PATH that logs its
+// arguments, one call a line, and answers `context inspect` with host and
+// `ps` with the contents of psOut. It returns the log's path.
+func fakeDockerOnPath(t *testing.T, host, psOut string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake docker is a shell script")
+	}
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls.log")
+	ps := filepath.Join(dir, "ps.out")
+	if err := os.WriteFile(ps, []byte(psOut), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\n" +
+		"case \"$1\" in\n" +
+		"context) echo '" + host + "' ;;\n" +
+		"ps) cat '" + ps + "' ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOCKER_HOST", "")
+	return calls
+}
+
+// dockerCalls is the fake docker's log, one call a line.
+func dockerCalls(t *testing.T, calls string) []string {
+	t.Helper()
+	b, err := os.ReadFile(calls)
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// countCalls is how many logged calls start with prefix.
+func countCalls(calls []string, prefix string) int {
+	n := 0
+	for _, c := range calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// The one-shot CLI path has no watcher, so it still resolves the Lima
+// instance itself, next to its own `docker ps`.
+func TestEnrichPortsResolvesLimaInline(t *testing.T) {
+	inst := limaFixture(t, "colima")
+	home := filepath.Dir(filepath.Dir(inst.dir))
+	calls := fakeDockerOnPath(t, "unix://"+filepath.Join(home, "default", "docker.sock"),
+		"web\tnginx:itest\t0.0.0.0:3000->80/tcp\t\t\t\n")
+
+	pp := []ports.ListeningPort{{Port: 3000, PID: 77, Process: "ssh", Command: "ssh: " + filepath.Join(inst.dir, "ssh.sock") + " [mux]"}}
+	EnrichPorts(pp)
+
+	if p := pp[0]; p.Type != ports.PortTypeDocker || p.DockerContainer != "web" {
+		t.Errorf("the port Lima's ssh master holds lost its container data: %+v", p)
+	}
+	got := dockerCalls(t, calls)
+	if countCalls(got, "ps ") != 1 || countCalls(got, "context inspect ") != 1 {
+		t.Errorf("docker was called as %q, want one ps and one context inspect", got)
 	}
 }
