@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/raskrebs/sonar/internal/ports"
@@ -38,12 +39,18 @@ type portMapping struct {
 //
 // It asks Docker inline, bounded by CLITimeout, which suits a one-shot CLI
 // command. The daemon uses a Watcher instead, so no scan waits on Docker.
+// That includes the Lima instance behind the current context, which is only
+// looked up if a row needs it.
 func EnrichPorts(pp []ports.ListeningPort) {
 	containers, err := listContainers()
 	if err != nil {
 		return
 	}
-	enrichFrom(pp, containers)
+	enrichFrom(pp, containers, sync.OnceValues(func() (limaInstance, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), CLITimeout)
+		defer cancel()
+		return currentLimaInstance(ctx)
+	}))
 }
 
 // publishedPorts is the set of host ports the containers publish.
@@ -62,8 +69,10 @@ func publishedPorts(containers []container) map[int]bool {
 // containers, so a Watcher can hand it the cached list without copying.
 //
 // A port the list claims but some other process holds is left alone: see
-// heldByForwarder.
-func enrichFrom(pp []ports.ListeningPort, containers []container) {
+// heldByForwarder. lima returns the Lima instance behind the Docker context
+// the list came from; it is only called for an ssh or limactl row on a
+// published port.
+func enrichFrom(pp []ports.ListeningPort, containers []container, lima func() (limaInstance, bool)) {
 	if len(containers) == 0 {
 		return
 	}
@@ -80,12 +89,14 @@ func enrichFrom(pp []ports.ListeningPort, containers []container) {
 		}
 	}
 
+	fillForwarderCommands(pp, hostPortMap)
+
 	for i := range pp {
 		c, ok := hostPortMap[pp[i].Port]
 		if !ok {
 			continue
 		}
-		if !heldByForwarder(&pp[i]) {
+		if !heldByForwarder(&pp[i], lima) {
 			// The list says a container publishes this port, but a native
 			// process holds it. The list can be stale — the watcher keeps
 			// serving its last good one while Docker is not answering — and

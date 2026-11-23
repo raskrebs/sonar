@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -75,6 +77,7 @@ func newHarness(t *testing.T) *harness {
 	})
 	h.w.lookPath = func(string) (string, error) { return "/usr/local/bin/docker", nil }
 	h.w.list = h.docker.list
+	h.w.instance = func(context.Context) (limaInstance, bool) { return limaInstance{}, false }
 	h.w.stats = func(cs []container) map[string]*ContainerStats {
 		h.docker.stats++
 		out := map[string]*ContainerStats{}
@@ -390,5 +393,104 @@ func TestParsePSFeedsEnrichment(t *testing.T) {
 	}
 	if pp[2].Type == ports.PortTypeDocker {
 		t.Errorf("port 3000 was enriched: %+v", pp[2])
+	}
+}
+
+// Enrich runs on every daemon scan and must not run docker, Colima and Lima
+// included: the background refresh resolves the instance behind the Docker
+// context next to the container list, and Enrich only reads it.
+func TestEnrichRunsNoDockerForLima(t *testing.T) {
+	inst := limaFixture(t, "colima")
+	home := filepath.Dir(filepath.Dir(inst.dir))
+	calls := fakeDockerOnPath(t, "unix://"+filepath.Join(home, "default", "docker.sock"), "")
+	orig := processCommands
+	processCommands = func([]string) map[int]string {
+		return map[int]string{77: "ssh: " + filepath.Join(inst.dir, "ssh.sock") + " [mux]"}
+	}
+	t.Cleanup(func() { processCommands = orig })
+
+	w := NewWatcher(WatcherOptions{Interval: time.Hour})
+	w.lookPath = func(string) (string, error) { return "/usr/local/bin/docker", nil }
+	w.list = func(context.Context) ([]container, error) {
+		return []container{{name: "web", image: "nginx:itest", portMappings: []portMapping{{hostPort: 3000, containerPort: 80}}}}, nil
+	}
+	w.refresh(context.Background())
+	if got := dockerCalls(t, calls); countCalls(got, "context inspect ") != 1 {
+		t.Errorf("the refresh called docker as %q, want one context inspect", got)
+	}
+	if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 3; i++ {
+		pp := []ports.ListeningPort{{Port: 3000, PID: 77, Process: "ssh"}}
+		w.Enrich(pp)
+		if p := pp[0]; p.Type != ports.PortTypeDocker || p.DockerContainer != "web" {
+			t.Errorf("scan %d: the port Lima's ssh master holds lost its container data: %+v", i, p)
+		}
+	}
+	if got := dockerCalls(t, calls); len(got) != 0 {
+		t.Errorf("Enrich ran docker: %q", got)
+	}
+}
+
+// The Lima instance is resolved by the refresh that fetched the list, kept
+// with that list while Docker fails, and replaced only by the next good
+// refresh.
+func TestTheLimaInstanceIsCachedWithTheList(t *testing.T) {
+	h := newHarness(t)
+	resolved := limaRef{inst: limaInstance{name: "colima", dir: "/Users/me/.colima/_lima/colima"}, ok: true}
+	lookups := 0
+	h.w.instance = func(context.Context) (limaInstance, bool) {
+		lookups++
+		return resolved.get()
+	}
+	stamped := func() bool {
+		pp := []ports.ListeningPort{{Port: 8080, PID: 77, Process: "ssh", Command: "ssh: /Users/me/.colima/_lima/colima/ssh.sock [mux]"}}
+		h.w.Enrich(pp)
+		return pp[0].Type == ports.PortTypeDocker && pp[0].DockerContainer == "shop-web-1"
+	}
+
+	// A list that publishes nothing has nothing for the instance to vouch for.
+	h.docker.set([]container{{name: "loose", image: "redis:7"}}, nil)
+	h.step()
+	if lookups != 0 {
+		t.Errorf("looked the instance up %d times for a list that publishes no port", lookups)
+	}
+
+	h.docker.set([]container{web}, nil)
+	h.clock.advance(2 * time.Second)
+	h.step()
+	for i := 0; i < 3; i++ {
+		if !stamped() {
+			t.Errorf("scan %d: the cached instance's ssh master did not keep the container data", i)
+		}
+	}
+	if lookups != 1 {
+		t.Errorf("looked the instance up %d times, want once, by the refresh", lookups)
+	}
+
+	h.docker.set(nil, errors.New("boom"))
+	h.clock.advance(2 * time.Second)
+	h.step()
+	if !stamped() {
+		t.Error("a failed refresh dropped the instance the last good list came with")
+	}
+	if lookups != 1 {
+		t.Errorf("a failed refresh looked the instance up (%d lookups)", lookups)
+	}
+
+	// The context moves off Lima: the next good refresh drops the instance
+	// and reports a change, though the list itself is the same.
+	resolved = limaRef{}
+	h.docker.set([]container{web}, nil)
+	h.clock.advance(MinBackoff)
+	before := h.changes
+	h.step()
+	if stamped() {
+		t.Error("a port Lima's ssh master holds kept the container data after the context left Lima")
+	}
+	if h.changes != before+1 {
+		t.Errorf("OnChange ran %d times for the context switch, want once", h.changes-before)
 	}
 }
