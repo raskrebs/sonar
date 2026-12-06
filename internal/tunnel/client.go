@@ -61,8 +61,8 @@ var (
 
 // Config is one share: where the relay is, what to prove, and what to serve.
 type Config struct {
-	// RelayURL is the relay's base URL ("https://relay.trysonar.dev") or the
-	// control route itself ("wss://relay.trysonar.dev/v1/tunnel").
+	// RelayURL is the relay's base URL ("https://relay.sonar.website") or the
+	// control route itself ("wss://relay.sonar.website/v1/tunnel").
 	RelayURL string
 	// Key authorises the control route. It comes from the environment or the
 	// keychain, never from a command line, where ps would read it. It is the

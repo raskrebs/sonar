@@ -260,7 +260,7 @@ const template = `# sonar configuration
 # share:            # sharing a local port through the relay
 #   # The relay sonar signs in to and shares through. Change it only for a
 #   # self-hosted relay; SONAR_RELAY overrides it for one process.
-#   relay: https://relay.trysonar.dev
+#   relay: https://relay.sonar.website
 
 # desktop:          # the Sonar desktop app
 #   # Where 'sonar install desktop' fetches desktop.json and the artifacts it

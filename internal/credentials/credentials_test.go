@@ -67,7 +67,7 @@ const testToken = "tok_4f9a1c2e8b7d6a5f3e2d1c0b9a8f7e6d5c4b3a2"
 func testSession() Session {
 	return Session{
 		Token:   Token(testToken),
-		Relay:   "https://relay.trysonar.dev",
+		Relay:   "https://relay.sonar.website",
 		Account: Account{ID: "acc_1", DisplayName: "Ada", Email: "ada@example.com", Provider: "github"},
 	}
 }
@@ -115,7 +115,7 @@ func TestSaveGoesToTheKeychainAndLeavesNoFile(t *testing.T) {
 	if err != nil || loc != InKeychain {
 		t.Fatalf("Load = %v, %v", loc, err)
 	}
-	if got.Token.Reveal() != testToken || got.Account.Email != "ada@example.com" || got.Relay != "https://relay.trysonar.dev" {
+	if got.Token.Reveal() != testToken || got.Account.Email != "ada@example.com" || got.Relay != "https://relay.sonar.website" {
 		t.Fatalf("round trip lost data: %+v", got.Account)
 	}
 }

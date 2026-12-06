@@ -19,7 +19,7 @@ import (
 // `src-tauri/src/auth.rs`): they are two constants naming one host, and
 // `session.register` refuses a token whose relay is not this daemon's, which
 // is what catches them disagreeing.
-const DefaultRelay = "https://relay.trysonar.dev"
+const DefaultRelay = "https://relay.sonar.website"
 
 // RelayEnv overrides share.relay for one process, the way SONAR_SOCKET
 // overrides the socket. It is how a test points the daemon at a fake relay and
@@ -32,7 +32,7 @@ const TunnelEnv = "SONAR_RELAY_TUNNEL"
 
 // ShareConfig is the `share:` block of the user config.
 type ShareConfig struct {
-	// Relay is the relay's base origin ("https://relay.trysonar.dev"). Empty
+	// Relay is the relay's base origin ("https://relay.sonar.website"). Empty
 	// means DefaultRelay.
 	Relay string `yaml:"relay"`
 	// Tunnel is where a share's control connection is dialled, when that is
