@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/raskrebs/sonar/internal/daemon/rpc"
@@ -20,9 +19,9 @@ var infoCmd = &cobra.Command{
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completePort,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port, err := strconv.Atoi(args[0])
+		port, err := parsePort(args[0])
 		if err != nil {
-			return fmt.Errorf("invalid port: %s", args[0])
+			return err
 		}
 
 		infoHost, _ := cmd.Flags().GetString("host")

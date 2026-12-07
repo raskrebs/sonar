@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/raskrebs/sonar/internal/daemon/client"
@@ -27,9 +26,9 @@ var logsCmd = &cobra.Command{
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completePort,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port, err := strconv.Atoi(args[0])
+		port, err := parsePort(args[0])
 		if err != nil {
-			return fmt.Errorf("invalid port: %s", args[0])
+			return err
 		}
 
 		bindIP, _ := cmd.Flags().GetString("ip")

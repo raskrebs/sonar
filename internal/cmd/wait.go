@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"strconv"
 	"time"
 
 	"github.com/raskrebs/sonar/internal/daemon/client"
@@ -52,9 +51,9 @@ Examples:
 		// Parse port numbers
 		portList := make([]int, 0, len(args))
 		for _, arg := range args {
-			p, err := strconv.Atoi(arg)
-			if err != nil || p < 1 || p > 65535 {
-				return fmt.Errorf("invalid port: %s", arg)
+			p, err := parsePort(arg)
+			if err != nil {
+				return err
 			}
 			portList = append(portList, p)
 		}
