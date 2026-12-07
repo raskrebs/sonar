@@ -1,8 +1,13 @@
 package cmd
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/raskrebs/sonar/internal/groups"
 )
 
 // TestPortCommandsRefuseANumberThatIsNotAPort: nothing can listen on 0 or
@@ -30,5 +35,41 @@ func TestParsePort(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("parsePort(%q) err = %v, want ok=%v", arg, err, ok)
 		}
+	}
+}
+
+// TestResolvePortByServiceName: in a project, a service's name stands in for
+// its port, and each way that can fail says which.
+func TestResolvePortByServiceName(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, groups.ConfigName), []byte(
+		"name: demo\nservices:\n"+
+			"  - name: db\n    cmd: docker compose up db\n    port: 5432\n"+
+			"  - name: web\n    cmd: npm run dev\n    port: auto\n"+
+			"  - name: worker\n    cmd: node worker.js\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, dir)
+	noDaemonFlag = true
+	t.Cleanup(func() { noDaemonFlag = false })
+	ctx := context.Background()
+
+	if p, err := resolvePort(ctx, "db", false); err != nil || p != 5432 {
+		t.Errorf("db = %d, %v; want its declared 5432", p, err)
+	}
+	if p, err := resolvePort(ctx, "3000", false); err != nil || p != 3000 {
+		t.Errorf("3000 = %d, %v; a number is a port", p, err)
+	}
+	for arg, want := range map[string]string{
+		"web":    "not running",
+		"worker": "declares no port",
+		"nope":   `no service "nope"`,
+	} {
+		if _, err := resolvePort(ctx, arg, false); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", arg, err, want)
+		}
+	}
+	if _, err := resolvePort(ctx, "db", true); err == nil || !strings.Contains(err.Error(), "invalid port") {
+		t.Errorf("db on a remote host: err = %v, want invalid port", err)
 	}
 }

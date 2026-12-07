@@ -14,17 +14,17 @@ import (
 )
 
 var infoCmd = &cobra.Command{
-	Use:               "info <port>",
+	Use:               "info <port|service>",
 	Short:             "Show detailed information about a port",
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completePort,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port, err := parsePort(args[0])
+		infoHost, _ := cmd.Flags().GetString("host")
+		port, err := resolvePort(cmd.Context(), args[0], infoHost != "")
 		if err != nil {
 			return err
 		}
 
-		infoHost, _ := cmd.Flags().GetString("host")
 		bindIP, _ := cmd.Flags().GetString("ip")
 
 		var lp *ports.ListeningPort

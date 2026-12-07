@@ -10,12 +10,18 @@ import (
 )
 
 var openCmd = &cobra.Command{
-	Use:               "open <port>",
-	Short:             "Open localhost:port in the default browser",
+	Use:   "open <port|service>",
+	Short: "Open localhost:port in the default browser",
+	Long: "Open localhost:port in the default browser.\n\n" +
+		"A service name from the nearest sonar.yaml works in place of the port,\n" +
+		"which is how a `port: auto` service is reached without looking it up.\n\n" +
+		"Examples:\n" +
+		"  sonar open 3000\n" +
+		"  sonar open web",
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completePort,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port, err := parsePort(args[0])
+		port, err := resolvePort(cmd.Context(), args[0], false)
 		if err != nil {
 			return err
 		}

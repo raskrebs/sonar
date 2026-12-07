@@ -12,7 +12,7 @@ import (
 var attachShell string
 
 var attachCmd = &cobra.Command{
-	Use:   "attach <port>",
+	Use:   "attach <port|service>",
 	Short: "Attach to a running service on a port",
 	Long: `Attach to a running service on a port.
 
@@ -21,7 +21,7 @@ For other services, opens a raw TCP connection to the port.`,
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completePort,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port, err := parsePort(args[0])
+		port, err := resolvePort(cmd.Context(), args[0], false)
 		if err != nil {
 			return err
 		}

@@ -21,12 +21,12 @@ var (
 )
 
 var logsCmd = &cobra.Command{
-	Use:               "logs <port>",
+	Use:               "logs <port|service>",
 	Short:             "Attach to a process and view its log output",
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completePort,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port, err := parsePort(args[0])
+		port, err := resolvePort(cmd.Context(), args[0], onRemoteHost())
 		if err != nil {
 			return err
 		}
