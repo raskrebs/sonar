@@ -180,6 +180,22 @@ func projectConfigResult(path string, shadowed []string) rpc.DoctorCheck {
 			Fix:     "move anything you still need into " + base + ", then delete " + strings.Join(names, " and "),
 		}
 	}
+	if unknown := groups.UnknownKeys(path); len(unknown) > 0 {
+		lines := make([]string, len(unknown))
+		for i, u := range unknown {
+			lines[i] = u.String()
+		}
+		summary := fmt.Sprintf("group %q: %s", cfg.Name, lines[0])
+		if len(lines) > 1 {
+			summary += fmt.Sprintf(" (and %d more)", len(lines)-1)
+		}
+		return rpc.DoctorCheck{
+			Status:  StatusWarn,
+			Summary: summary,
+			Detail:  strings.Join(lines, "\n"),
+			Fix:     "edit " + path,
+		}
+	}
 	if groups.IsLegacyName(base) {
 		return rpc.DoctorCheck{
 			Status:  StatusWarn,
