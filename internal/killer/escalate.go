@@ -14,7 +14,7 @@ import (
 func (e *engine) escalate(ctx context.Context, units []*unit, opts Options, results []Result) {
 	pending := make([]*unit, 0, len(units))
 	for _, u := range units {
-		if u.err == nil && u.container == "" {
+		if u.err == nil && !u.gone && u.container == "" {
 			pending = append(pending, u)
 		}
 	}
@@ -75,6 +75,10 @@ func (e *engine) anyAlive(u *unit) bool {
 // children-before-parents order, and rewrites the affected rows to sigkill.
 func (e *engine) hardKill(u *unit, results []Result) {
 	mark := func(row int, err error) {
+		if alreadyGone(err) {
+			// It died after the last check: the SIGTERM row stands.
+			return
+		}
 		results[row].Method = state.MethodSIGKILL
 		if err != nil {
 			results[row].OK = false

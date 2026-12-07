@@ -65,6 +65,14 @@ type Options struct {
 	Escalate *bool
 	// DryRun plans the actions and performs none of them.
 	DryRun bool
+	// GoneIsStopped says the pid targets come from sonar's own run registry,
+	// so each of them existed: one that is gone by the time the killer
+	// resolves it has reached the goal state and comes back as an OK row with
+	// method none, not as not_found. `sonar down` sets it for the runs it
+	// stops by pid, which can exit by themselves mid-kill (a foreground
+	// `docker compose up` once its container is stopped). A pid the user
+	// typed is never excused this way.
+	GoneIsStopped bool
 	// Ports is an optional pre-collected scan (enriched with Docker and
 	// process information). When nil, KillPorts takes its own scan.
 	Ports []ports.ListeningPort
@@ -175,6 +183,7 @@ type unit struct {
 	listenPID int    // the pid actually holding the socket, when there is one
 	depth     int    // ancestry depth of root, used to order units children-first
 	err       error  // resolution failure: emits a single failed row
+	gone      bool   // already gone before anything was sent: one OK row, nothing to do
 	rows      []int  // indexes into the result slice, filled during execution
 }
 
@@ -253,6 +262,9 @@ func (e *engine) resolve(t Target, snapshot []ports.ListeningPort, opts Options)
 			}
 		}
 		if !e.alive(t.PID) {
+			if opts.GoneIsStopped {
+				return []*unit{{root: t.PID, gone: true}}
+			}
 			return []*unit{{root: t.PID, err: codedf(CodeNotFound, "", "no process with PID %d", t.PID)}}
 		}
 		u := &unit{root: t.PID, name: e.table.Name(t.PID), listenPID: t.PID}
@@ -368,6 +380,8 @@ func (e *engine) plan(u *unit, opts Options, results []Result) []Result {
 			Port: u.port, BindAddress: u.bind, PID: u.root, Name: u.name,
 			Method: state.MethodNone, OK: false, Error: u.err.Error(),
 		})
+	case u.gone:
+		add(u.root, u.name, state.MethodNone)
 	case u.container != "":
 		add(0, u.name, state.MethodDockerStop)
 	case u.pgid != 0:
@@ -389,10 +403,16 @@ func (e *engine) plan(u *unit, opts Options, results []Result) []Result {
 
 // execute performs the planned actions for one unit and records failures.
 func (e *engine) execute(u *unit, opts Options, results []Result) {
-	if u.err != nil {
+	if u.err != nil || u.gone {
 		return
 	}
 	fail := func(row int, err error) {
+		if alreadyGone(err) {
+			// It exited between being resolved and being signalled: the
+			// goal state, reached without us. Nothing was sent.
+			results[row].Method = state.MethodNone
+			return
+		}
 		results[row].OK = false
 		results[row].Error = err.Error()
 	}
@@ -420,6 +440,11 @@ func (e *engine) execute(u *unit, opts Options, results []Result) {
 		}
 	}
 }
+
+// alreadyGone reports whether a signal failed only because the process (or
+// group) no longer exists. Every other failure, permission denied above all,
+// is a real one.
+func alreadyGone(err error) bool { return Code(err) == CodeNotFound }
 
 // signalMethod names the signal a non-escalated kill sends.
 func signalMethod(force bool) state.KillMethod {

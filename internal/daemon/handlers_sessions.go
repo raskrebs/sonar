@@ -173,6 +173,9 @@ func handleSessionsKill(ctx context.Context, req *Request) (any, error) {
 		Force:  p.Force,
 		DryRun: p.DryRun,
 		Ports:  killerRows(snap),
+		// The pid targets are the session's runs from the registry: one that
+		// exited since it was listed is stopped, not missing.
+		GoneIsStopped: true,
 	}
 	rows := killer.KillPorts(ctx, targets, opts)
 	afterKill(req, opts.DryRun)
