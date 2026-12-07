@@ -8,14 +8,12 @@ import (
 	"strings"
 
 	"github.com/raskrebs/sonar/internal/daemon/client"
+	"github.com/raskrebs/sonar/internal/daemon/groupstart"
 	"github.com/raskrebs/sonar/internal/daemon/rpc"
 	"github.com/raskrebs/sonar/internal/display"
 	"github.com/raskrebs/sonar/internal/groups"
 	"github.com/spf13/cobra"
-
-	// The daemon serves groups.start from this package's init(); `sonar serve`
-	// runs in this binary, so it has to be linked in.
-	_ "github.com/raskrebs/sonar/internal/daemon/groupstart"
+	"github.com/spf13/pflag"
 )
 
 var (
@@ -32,7 +30,9 @@ var upCmd = &cobra.Command{
 		"service is reported started once its own port answers, so the URL\n" +
 		"printed next to it works straight away. A declared port that something\n" +
 		"else already holds is reported, with what holds it, and that service\n" +
-		"is not started.\n\n" +
+		"is not started. --wait-timeout sets how long a service may take to\n" +
+		"listen (and how long a dependent waits for it); 0 reports a service\n" +
+		"started as soon as it is spawned.\n\n" +
 		"Each service runs detached in its own process group, with stdout and\n" +
 		"stderr in ~/.config/sonar/logs/<group>/<service>.log. Stop them all\n" +
 		"again with `sonar kill -g <group>`.\n\n" +
@@ -45,6 +45,7 @@ var upCmd = &cobra.Command{
 func init() {
 	upCmd.Flags().StringSliceVar(&upOnly, "only", nil, "Start only these services (comma separated)")
 	upCmd.Flags().BoolVar(&upJSON, "json", false, "Output as JSON")
+	addWaitTimeoutFlag(upCmd.Flags())
 	addHostFlag(upCmd, "Start the group on a registered remote `host` instead of this machine")
 	rootCmd.AddCommand(upCmd)
 }
@@ -52,6 +53,9 @@ func init() {
 func upRun(cmd *cobra.Command, args []string) error {
 	params, cfg, err := upParams(args)
 	if err != nil {
+		return err
+	}
+	if params.WaitTimeoutMS, err = waitTimeoutParam(cmd.Flags()); err != nil {
 		return err
 	}
 
@@ -118,6 +122,34 @@ func upParams(args []string) (rpc.GroupsStartParams, *groups.Config, error) {
 	}
 	params.ConfigPath = &cfg.Path
 	return params, cfg, nil
+}
+
+// addWaitTimeoutFlag gives a command that starts a project --wait-timeout.
+func addWaitTimeoutFlag(fs *pflag.FlagSet) {
+	fs.Duration("wait-timeout", groupstart.DependencyTimeout,
+		"How long each service may take to listen on its port, and a dependent to wait for it; 0 does not wait for a service's own port")
+}
+
+// waitTimeoutParam is the wait_timeout_ms --wait-timeout sends: nothing when
+// the flag was not given, so the daemon's own default applies.
+func waitTimeoutParam(fs *pflag.FlagSet) (*int64, error) {
+	f := fs.Lookup("wait-timeout")
+	if f == nil || !f.Changed {
+		return nil, nil
+	}
+	d, err := fs.GetDuration("wait-timeout")
+	if err != nil {
+		return nil, err
+	}
+	if d < 0 {
+		return nil, fmt.Errorf("--wait-timeout cannot be negative; 0 does not wait")
+	}
+	ms := d.Milliseconds()
+	if d > 0 && ms == 0 {
+		// Under a millisecond is still a wait, not "do not wait".
+		ms = 1
+	}
+	return &ms, nil
 }
 
 // consumeStart prints one line per service as the daemon reports it, then the

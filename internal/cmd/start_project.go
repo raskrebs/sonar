@@ -68,6 +68,9 @@ func startProject(cmd *cobra.Command, req *projectRequest) error {
 
 	path := req.cfg.Path
 	params := rpc.GroupsStartParams{ConfigPath: &path, Only: req.services, Env: callerEnv()}
+	if params.WaitTimeoutMS, err = waitTimeoutParam(cmd.Flags()); err != nil {
+		return err
+	}
 	var res rpc.GroupsStartResult
 	stream, err := c.Stream(ctx, "groups.start", params, &res)
 	if err != nil {

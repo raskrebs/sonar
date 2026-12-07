@@ -1518,6 +1518,9 @@
             "type": "string"
           },
           "type": "object"
+        },
+        "wait_timeout_ms": {
+          "type": "integer"
         }
       },
       "type": "object"

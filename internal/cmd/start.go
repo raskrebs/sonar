@@ -75,6 +75,7 @@ func init() {
 	startCmd.Flags().BoolVarP(&startDetach, "detach", "d", false, "Run in the background, logging to ~/.config/sonar/logs/<group>/")
 	startCmd.Flags().BoolVar(&startList, "list", false, "List the runs sonar started and exit")
 	startCmd.Flags().BoolVar(&startJSON, "json", false, "Output as JSON (with --list, or with -d for a project)")
+	addWaitTimeoutFlag(startCmd.Flags())
 	rootCmd.AddCommand(startCmd)
 }
 

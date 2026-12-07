@@ -111,14 +111,14 @@ func describeHolder(p state.Port) string {
 // has nothing to wait for. A run that exits with an error before it listens
 // fails at once, with what it last logged; one that exits cleanly may have
 // handed off to something that listens later (`docker compose up -d`), so
-// the wait goes on until the timeout. On a timeout the run is left running:
+// the wait goes on until the timeout. A zero timeout does not wait. On a timeout the run is left running:
 // it may be a slow starter, and its log is the place to find out.
-func awaitOwnPort(ctx context.Context, rt *daemon.Runtime, group string, svc groups.Service, h *spawn.Handle) error {
+func awaitOwnPort(ctx context.Context, rt *daemon.Runtime, group string, svc groups.Service, h *spawn.Handle, timeout time.Duration) error {
 	port := h.PortHint
-	if !svc.HasPort() || port == 0 {
+	if !svc.HasPort() || port == 0 || timeout <= 0 {
 		return nil
 	}
-	deadline := time.Now().Add(dependencyTimeout)
+	deadline := time.Now().Add(timeout)
 	for {
 		if listening(snapshot(rt), group, svc, port) {
 			return nil
@@ -133,10 +133,10 @@ func awaitOwnPort(ctx context.Context, rt *daemon.Runtime, group string, svc gro
 		}
 		if time.Now().After(deadline) {
 			if exited {
-				return fmt.Errorf("exited without listening on port %d within %s", port, dependencyTimeout)
+				return fmt.Errorf("exited without listening on port %d within %s", port, timeout)
 			}
 			return fmt.Errorf("not listening on port %d after %s; pid %d is still running, its log says why",
-				port, dependencyTimeout, h.PID)
+				port, timeout, h.PID)
 		}
 		select {
 		case <-ctx.Done():

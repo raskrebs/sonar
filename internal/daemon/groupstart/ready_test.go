@@ -149,7 +149,7 @@ services:
     cmd: %s
     port: %d
     env:
-      SONAR_TEST_LISTEN_DELAY: 1500ms
+      SONAR_TEST_LISTEN_DELAY: 400ms
 `, serviceCmd(t), port))
 	c := startDaemon(t, ctx, dir, []int{port})
 
@@ -260,6 +260,10 @@ func TestRefusesAPortTakenSinceTheLastScan(t *testing.T) {
 	skipOnWindows(t)
 	dir := isolate(t)
 
+	// This test is about the cache, so it reads state the way the daemon does.
+	snapshot = cachedSnapshot
+	t.Cleanup(func() { snapshot = freshSnapshot })
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -293,5 +297,83 @@ func TestRefusesAPortTakenSinceTheLastScan(t *testing.T) {
 	t.Cleanup(func() { killPIDs(chunks) })
 	if len(chunks) != 1 || chunks[0].PID != 0 || !strings.Contains(chunks[0].Error, "squatter") {
 		t.Fatalf("chunks = %+v, want web refused for the squatter's port", chunks)
+	}
+}
+
+// startWithWait runs groups.start for one service with the given
+// wait_timeout_ms and returns its chunk once the stream ends.
+func startWithWait(t *testing.T, cmdLine string, waitMS int64) (rpc.GroupsStartChunk, rpc.GroupsStartEnd, int) {
+	t.Helper()
+	dir := isolate(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	port := freePort(t)
+	path := writeConfig(t, dir, fmt.Sprintf(`name: itest
+services:
+  - name: web
+    cmd: %s
+    port: %d
+    env:
+      SONAR_TEST_LISTEN_DELAY: 1s
+`, cmdLine, port))
+	c := startDaemon(t, ctx, dir, []int{port})
+
+	var start rpc.GroupsStartResult
+	s, err := c.Stream(ctx, "groups.start", rpc.GroupsStartParams{ConfigPath: &path, WaitTimeoutMS: &waitMS}, &start)
+	if err != nil {
+		t.Fatalf("groups.start: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	chunks, end := collect(t, s)
+	t.Cleanup(func() { killPIDs(chunks) })
+	if len(chunks) != 1 {
+		t.Fatalf("chunks = %+v, want one", chunks)
+	}
+	return chunks[0], end, port
+}
+
+// TestAZeroWaitTimeoutReportsAtOnce: wait_timeout_ms 0 is the way back to
+// reporting a service as soon as it is spawned, for a caller who would rather
+// not wait for a slow starter.
+func TestAZeroWaitTimeoutReportsAtOnce(t *testing.T) {
+	skipOnWindows(t)
+	web, end, port := startWithWait(t, serviceCmd(t), 0)
+	if web.Error != "" || web.PID == 0 || len(end.Started) != 1 {
+		t.Fatalf("web = %+v, end = %+v, want it reported started", web, end)
+	}
+	if dialable(port) {
+		t.Fatal("the start waited for the port; with a zero wait it should not have")
+	}
+}
+
+// TestAWaitTimeoutBoundsTheWait: a caller's wait_timeout_ms replaces the
+// default, so a service that is not listening yet fails after that long and
+// not after thirty seconds.
+func TestAWaitTimeoutBoundsTheWait(t *testing.T) {
+	skipOnWindows(t)
+	began := time.Now()
+	web, end, _ := startWithWait(t, "sleep 30", 300)
+	if web.Error == "" || len(end.Errors) != 1 || !strings.Contains(web.Error, "300ms") {
+		t.Fatalf("web = %+v, want it failed after 300ms", web)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("took %s, want the 300ms wait honoured", took)
+	}
+}
+
+// TestANegativeWaitTimeoutIsRefused.
+func TestANegativeWaitTimeoutIsRefused(t *testing.T) {
+	skipOnWindows(t)
+	dir := isolate(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	path := writeConfig(t, dir, "name: itest\nservices:\n  - name: web\n    cmd: sleep 1\n")
+	c := startDaemon(t, ctx, dir, nil)
+	neg := int64(-1)
+	_, err := c.Stream(ctx, "groups.start", rpc.GroupsStartParams{ConfigPath: &path, WaitTimeoutMS: &neg}, nil)
+	var re *rpc.Error
+	if err == nil || !asRPCError(err, &re) || re.Data.Code != "invalid_params" {
+		t.Fatalf("error = %v, want invalid_params", err)
 	}
 }

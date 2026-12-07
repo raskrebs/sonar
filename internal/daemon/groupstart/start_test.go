@@ -21,6 +21,7 @@ import (
 	"github.com/raskrebs/sonar/internal/groups"
 	"github.com/raskrebs/sonar/internal/ports"
 	"github.com/raskrebs/sonar/internal/scanner"
+	"github.com/raskrebs/sonar/internal/state"
 	"github.com/raskrebs/sonar/internal/testenv"
 )
 
@@ -41,6 +42,9 @@ const (
 // parent was already isolated into.
 func TestMain(m *testing.M) {
 	if os.Getenv(envListen) == "" {
+		// Every poll reads what is listening now rather than a scan up to
+		// two seconds old: the waits are the same, minus the cache's lag.
+		snapshot = freshSnapshot
 		os.Exit(testenv.Run(m))
 	}
 	if d, err := time.ParseDuration(os.Getenv(envDelay)); err == nil && d > 0 {
@@ -67,6 +71,15 @@ func TestMain(m *testing.M) {
 		}
 		conn.Close()
 	}
+}
+
+// freshSnapshot is snapshot without the scanner's cache.
+func freshSnapshot(rt *daemon.Runtime) state.Snapshot {
+	snap, err := rt.Scanner.Rescan(scanner.Include{})
+	if err != nil {
+		return rt.Scanner.Cached()
+	}
+	return snap
 }
 
 // serviceCmd is the `cmd:` a test writes into a `.sonar.yaml`: this very test
