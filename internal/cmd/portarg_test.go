@@ -94,3 +94,28 @@ func TestServiceNamesComplete(t *testing.T) {
 		t.Errorf("completions offer worker, which has no port:\n%s", joined)
 	}
 }
+
+// TestLogsTakesAPortlessService: a worker has no port, but its output is in
+// the file sonar wrote, so `sonar logs worker` is about the worker and says
+// when it is not running rather than that it has no port.
+func TestLogsTakesAPortlessService(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, groups.ConfigName), []byte(
+		"name: demo\nservices:\n"+
+			"  - name: web\n    cmd: npm run dev\n    port: auto\n"+
+			"  - name: worker\n    cmd: node worker.js\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, dir)
+	ctx := context.Background()
+
+	_, ok, err := portlessServiceLog(ctx, "worker")
+	if !ok || err == nil || !strings.Contains(err.Error(), "worker is not running") {
+		t.Errorf("worker: ok = %v, err = %v; want it taken, and not running", ok, err)
+	}
+	for _, arg := range []string{"web", "3000", "nope"} {
+		if _, ok, err := portlessServiceLog(ctx, arg); ok || err != nil {
+			t.Errorf("%s: ok = %v, err = %v; want it left to the port path", arg, ok, err)
+		}
+	}
+}

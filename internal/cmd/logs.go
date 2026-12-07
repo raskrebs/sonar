@@ -26,6 +26,19 @@ var logsCmd = &cobra.Command{
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completePortOrService,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if !onRemoteHost() {
+			run, ok, err := portlessServiceLog(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if ok {
+				fmt.Printf("%s %s (PID %s)\n\n",
+					display.Dim("Attaching to"),
+					display.Bold(run.Name),
+					display.Cyan(fmt.Sprintf("%d", run.PID)))
+				return tailLogSources([]ports.LogSource{{Path: run.LogPath}})
+			}
+		}
 		port, err := resolvePort(cmd.Context(), args[0], onRemoteHost())
 		if err != nil {
 			return err
