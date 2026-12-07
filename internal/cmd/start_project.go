@@ -68,6 +68,9 @@ func startProject(cmd *cobra.Command, req *projectRequest) error {
 
 	path := req.cfg.Path
 	params := rpc.GroupsStartParams{ConfigPath: &path, Only: req.services, Env: callerEnv()}
+	if params.WaitTimeoutMS, err = waitTimeoutParam(cmd.Flags()); err != nil {
+		return err
+	}
 	var res rpc.GroupsStartResult
 	stream, err := c.Stream(ctx, "groups.start", params, &res)
 	if err != nil {
@@ -78,7 +81,7 @@ func startProject(cmd *cobra.Command, req *projectRequest) error {
 	if startDetach {
 		return consumeStart(stream, startJSON)
 	}
-	return followProject(c, stream, req.cfg, sigs)
+	return followProject(c, stream, res.StartID, req.cfg, sigs)
 }
 
 // followProject is the foreground `sonar start`: it prints each service as the
@@ -86,7 +89,7 @@ func startProject(cmd *cobra.Command, req *projectRequest) error {
 // names in front, the way `docker compose up` does. Ctrl+C stops those
 // services — and only those: one that was already running is left alone. It
 // also returns once every service it started has exited.
-func followProject(c *client.Client, stream *client.Stream, cfg *groups.Config, sigs <-chan os.Signal) error {
+func followProject(c *client.Client, stream *client.Stream, startID string, cfg *groups.Config, sigs <-chan os.Signal) error {
 	width := 0
 	colour := map[string]int{}
 	for i, s := range cfg.Services {
@@ -121,7 +124,9 @@ func followProject(c *client.Client, stream *client.Stream, cfg *groups.Config, 
 			out.mu.Lock()
 			printStartChunk(ch)
 			out.mu.Unlock()
-			if ch.PID <= 0 || ch.Error != "" || ch.Skipped {
+			// A service that was spawned but failed to listen is still this
+			// start's: its log says why, and Ctrl+C stops it with the rest.
+			if ch.PID <= 0 || ch.Skipped {
 				continue
 			}
 			started = append(started, ch)
@@ -134,7 +139,7 @@ func followProject(c *client.Client, stream *client.Stream, cfg *groups.Config, 
 			ctx, cancel := context.WithTimeout(context.Background(), registerTimeout)
 			_ = stream.Cancel(ctx)
 			cancel()
-			return stopStarted(c, started, stopFollowing, sigs)
+			return stopStarted(c, withInFlight(c, startID, started), stopFollowing, sigs)
 		}
 	}
 
@@ -239,4 +244,29 @@ func stopStarted(c *client.Client, started []rpc.GroupsStartChunk, stopFollowing
 		fmt.Fprintln(os.Stderr, "not waiting any longer; `sonar down` stops whatever is left")
 		return errSilent
 	}
+}
+
+// withInFlight adds the runs this start spawned that it has not reported yet.
+// groups.start reports a service only once its port answers, so a Ctrl+C
+// while one is still coming up has to stop that one too.
+func withInFlight(c *client.Client, startID string, started []rpc.GroupsStartChunk) []rpc.GroupsStartChunk {
+	if startID == "" {
+		return started
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), registerTimeout)
+	defer cancel()
+	var list rpc.RunsListResult
+	if err := c.Call(ctx, "runs.list", rpc.Empty{}, &list); err != nil {
+		return started
+	}
+	known := make(map[int]bool, len(started))
+	for _, s := range started {
+		known[s.PID] = true
+	}
+	for _, r := range list.Runs {
+		if r.StartID == startID && r.PID > 0 && !known[r.PID] {
+			started = append(started, rpc.GroupsStartChunk{Service: r.Name, PID: r.PID})
+		}
+	}
+	return started
 }

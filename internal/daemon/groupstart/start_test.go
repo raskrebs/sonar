@@ -17,9 +17,11 @@ import (
 	"github.com/raskrebs/sonar/internal/daemon"
 	"github.com/raskrebs/sonar/internal/daemon/client"
 	"github.com/raskrebs/sonar/internal/daemon/rpc"
+	"github.com/raskrebs/sonar/internal/daemon/runsreg"
 	"github.com/raskrebs/sonar/internal/groups"
 	"github.com/raskrebs/sonar/internal/ports"
 	"github.com/raskrebs/sonar/internal/scanner"
+	"github.com/raskrebs/sonar/internal/state"
 	"github.com/raskrebs/sonar/internal/testenv"
 )
 
@@ -40,6 +42,9 @@ const (
 // parent was already isolated into.
 func TestMain(m *testing.M) {
 	if os.Getenv(envListen) == "" {
+		// Every poll reads what is listening now rather than a scan up to
+		// two seconds old: the waits are the same, minus the cache's lag.
+		snapshot = freshSnapshot
 		os.Exit(testenv.Run(m))
 	}
 	if d, err := time.ParseDuration(os.Getenv(envDelay)); err == nil && d > 0 {
@@ -66,6 +71,15 @@ func TestMain(m *testing.M) {
 		}
 		conn.Close()
 	}
+}
+
+// freshSnapshot is snapshot without the scanner's cache.
+func freshSnapshot(rt *daemon.Runtime) state.Snapshot {
+	snap, err := rt.Scanner.Rescan(scanner.Include{})
+	if err != nil {
+		return rt.Scanner.Cached()
+	}
+	return snap
 }
 
 // serviceCmd is the `cmd:` a test writes into a `.sonar.yaml`: this very test
@@ -161,6 +175,13 @@ func watchScan(dir string, w *watchList) func(scanner.Include) ([]ports.Listenin
 			watched[port] = pid
 		}
 		w.mu.Unlock()
+		// A service is only reported once it listens, so its port has to be
+		// watched from the moment it is spawned: the run registry knows it then.
+		for _, rec := range runsreg.Default.List() {
+			if _, known := watched[rec.PortHint]; rec.PortHint > 0 && !known {
+				watched[rec.PortHint] = rec.PID
+			}
+		}
 		var out []ports.ListeningPort
 		for port, pid := range watched {
 			if !dialable(port) {
@@ -586,7 +607,8 @@ services:
 }
 
 // TestReportsADependencyTimeout: a dependency that never comes up is reported
-// against the service that waited, and everything independent still starts.
+// against itself once the wait for its port runs out, and the service that
+// depends on it is refused naming it, rather than waiting out a second timeout.
 func TestReportsADependencyTimeout(t *testing.T) {
 	skipOnWindows(t)
 	dir := isolate(t)
@@ -623,14 +645,14 @@ services:
 	if len(chunks) != 2 {
 		t.Fatalf("chunks = %+v", chunks)
 	}
-	api := chunks[1]
-	if api.Service != "api" || api.Error == "" {
-		t.Fatalf("api chunk = %+v, want a timeout error", api)
+	ghost, api := chunks[0], chunks[1]
+	if ghost.Service != "ghost" || !strings.Contains(ghost.Error, "without listening on port "+strconv.Itoa(deadPort)) {
+		t.Errorf("ghost chunk = %+v, want it to say it never listened", ghost)
 	}
-	if !strings.Contains(api.Error, "timed out") || !strings.Contains(api.Error, "ghost") {
-		t.Errorf("error = %q, want it to name the dependency", api.Error)
+	if api.Service != "api" || !strings.Contains(api.Error, "ghost") {
+		t.Errorf("api chunk = %+v, want it refused naming the dependency", api)
 	}
-	if len(end.Errors) != 1 || end.Errors[0] != "api" {
+	if len(end.Errors) != 2 || len(end.Started) != 0 {
 		t.Fatalf("end = %+v", end)
 	}
 }

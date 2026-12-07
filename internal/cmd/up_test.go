@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/raskrebs/sonar/internal/groups"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // chdir moves into dir for the duration of a test.
@@ -98,4 +100,55 @@ func TestUpParamsReportsABrokenConfig(t *testing.T) {
 	if !strings.Contains(err.Error(), "cannot be used") || !strings.Contains(err.Error(), "whitespace") {
 		t.Errorf("error = %v, want it to name the validation problem", err)
 	}
+}
+
+// TestWaitTimeoutFlag: --wait-timeout is sent only when given, so the
+// daemon's default applies otherwise; 0 means do not wait for a service's own
+// port, and a negative value is refused here rather than by the daemon.
+func TestWaitTimeoutFlag(t *testing.T) {
+	cases := []struct {
+		args    []string
+		want    *int64
+		wantErr bool
+	}{
+		{args: nil, want: nil},
+		{args: []string{"--wait-timeout", "0"}, want: ptr(int64(0))},
+		{args: []string{"--wait-timeout", "2m"}, want: ptr(int64(120000))},
+		{args: []string{"--wait-timeout", "500us"}, want: ptr(int64(1))},
+		{args: []string{"--wait-timeout", "-1s"}, wantErr: true},
+	}
+	for _, tc := range cases {
+		fs := pflag.NewFlagSet("up", pflag.ContinueOnError)
+		addWaitTimeoutFlag(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatalf("%v: parse: %v", tc.args, err)
+		}
+		got, err := waitTimeoutParam(fs)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("%v: want an error", tc.args)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+			t.Errorf("%v: wait_timeout_ms = %v, want %v", tc.args, deref64(got), deref64(tc.want))
+		}
+	}
+	for _, c := range []*cobra.Command{upCmd, startCmd} {
+		if c.Flags().Lookup("wait-timeout") == nil {
+			t.Errorf("`sonar %s` has no --wait-timeout", c.Name())
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func deref64(p *int64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }

@@ -414,6 +414,12 @@ type GroupsStartParams struct {
 	// toolchain and virtualenv it was started from rather than the daemon's.
 	// Omitted, the services get the daemon's environment.
 	Env map[string]string `json:"env,omitempty"`
+	// WaitTimeoutMS bounds how long a service waits for its dependencies'
+	// ports and for its own before it is reported failed. Omitted, the
+	// daemon's default (30 s). Zero reports a service started as soon as it
+	// is spawned, without waiting for its own port; dependencies are still
+	// waited for, with the default.
+	WaitTimeoutMS *int64 `json:"wait_timeout_ms,omitempty"`
 }
 
 type GroupsStartResult struct {

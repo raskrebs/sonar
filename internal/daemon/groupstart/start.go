@@ -69,6 +69,10 @@ func handleGroupsStart(ctx context.Context, req *daemon.Request) (any, error) {
 		}
 		return nil, rpc.NewError(rpc.CodeInternal, err.Error(), "")
 	}
+	waits, err := waitsFor(p.WaitTimeoutMS)
+	if err != nil {
+		return nil, err
+	}
 	if len(plan) == 0 {
 		return nil, rpc.NewError(rpc.CodeInvalidParams,
 			cfg.Path+" declares no services to start",
@@ -84,7 +88,7 @@ func handleGroupsStart(ctx context.Context, req *daemon.Request) (any, error) {
 		StartID:        meta.StartID,
 	}
 	return daemon.StartStream(ctx, req, initial, func(ctx context.Context, s *daemon.Stream) (any, error) {
-		return run(ctx, rt, s, cfg, group, plan, p, meta), nil
+		return run(ctx, rt, s, cfg, group, plan, p, meta, waits), nil
 	})
 }
 
@@ -93,7 +97,7 @@ func handleGroupsStart(ctx context.Context, req *daemon.Request) (any, error) {
 // group, and a partial group is more useful than none.
 func run(ctx context.Context, rt *daemon.Runtime, s *daemon.Stream,
 	cfg *groups.Config, group string, plan []groups.Step, p rpc.GroupsStartParams,
-	meta runsreg.Meta) rpc.GroupsStartEnd {
+	meta runsreg.Meta, waits waitTimes) rpc.GroupsStartEnd {
 
 	end := rpc.GroupsStartEnd{Started: []string{}, Skipped: []string{}, Errors: []string{}}
 	book := newAddressBook(rt, cfg, group)
@@ -124,11 +128,16 @@ func run(ctx context.Context, rt *daemon.Runtime, s *daemon.Stream,
 			continue
 		}
 
-		if err := waitFor(ctx, rt, group, step.Waits, book); err != nil {
+		if err := waitFor(ctx, rt, group, step.Waits, book, waits.deps); err != nil {
 			if ctx.Err() != nil {
 				return end
 			}
 			fail(svc.Name, err.Error())
+			continue
+		}
+
+		if why := portTaken(rt, group, svc, book); why != "" {
+			fail(svc.Name, why)
 			continue
 		}
 
@@ -138,13 +147,49 @@ func run(ctx context.Context, rt *daemon.Runtime, s *daemon.Stream,
 			fail(svc.Name, detail(err))
 			continue
 		}
-		_ = s.Send(rpc.GroupsStartChunk{
+		chunk := rpc.GroupsStartChunk{
 			Service: svc.Name, PID: h.PID, Port: h.PortHint, RunID: h.ID,
 			LogPath: h.LogPath, LogOffset: h.LogOffset,
-		})
+		}
+		// Reported started only once its own port answers, so the address a
+		// client prints next to the tick works the moment it is printed.
+		if err := awaitOwnPort(ctx, rt, group, svc, h, waits.own); err != nil {
+			if ctx.Err() != nil {
+				return end
+			}
+			failed[svc.Name] = true
+			chunk.Error = err.Error()
+			_ = s.Send(chunk)
+			end.Errors = append(end.Errors, svc.Name)
+			continue
+		}
+		_ = s.Send(chunk)
 		end.Started = append(end.Started, svc.Name)
 	}
 	return end
+}
+
+// waitTimes is how long one groups.start waits: for a service's dependencies,
+// and for the service's own port once it is spawned (zero: not at all).
+type waitTimes struct {
+	deps, own time.Duration
+}
+
+// waitsFor turns the caller's wait_timeout_ms into the waits of one start.
+func waitsFor(ms *int64) (waitTimes, error) {
+	w := waitTimes{deps: dependencyTimeout, own: dependencyTimeout}
+	switch {
+	case ms == nil:
+	case *ms < 0:
+		return w, rpc.NewError(rpc.CodeInvalidParams, "wait_timeout_ms cannot be negative",
+			"send 0 to report services started without waiting for their ports")
+	case *ms == 0:
+		w.own = 0
+	default:
+		d := time.Duration(*ms) * time.Millisecond
+		w.deps, w.own = d, d
+	}
+	return w, nil
 }
 
 // firstFailed names the first dependency that this call failed to start, or ""
@@ -391,7 +436,7 @@ func alreadyRunning(rt *daemon.Runtime, group string, svc groups.Service) (strin
 // DependencyTimeout. Waiting on the daemon's own state rather than on a socket
 // dial is deliberate: the thing that decides a service is up has to be the
 // thing every client reads.
-func waitFor(ctx context.Context, rt *daemon.Runtime, group string, deps []groups.Service, book *addressBook) error {
+func waitFor(ctx context.Context, rt *daemon.Runtime, group string, deps []groups.Service, book *addressBook, timeout time.Duration) error {
 	if len(deps) == 0 {
 		return nil
 	}
@@ -403,7 +448,7 @@ func waitFor(ctx context.Context, rt *daemon.Runtime, group string, deps []group
 		}
 		want[dep.Name] = port
 	}
-	deadline := time.Now().Add(dependencyTimeout)
+	deadline := time.Now().Add(timeout)
 	for {
 		missing := pending(rt, group, deps, want)
 		if len(missing) == 0 {
@@ -411,7 +456,7 @@ func waitFor(ctx context.Context, rt *daemon.Runtime, group string, deps []group
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("timed out after %s waiting for %s",
-				dependencyTimeout, strings.Join(missing, ", "))
+				timeout, strings.Join(missing, ", "))
 		}
 		select {
 		case <-ctx.Done():
@@ -465,7 +510,11 @@ func listening(snap state.Snapshot, group string, dep groups.Service, port int) 
 }
 
 // snapshot reads the daemon's state, scanning only when the cache is stale.
-func snapshot(rt *daemon.Runtime) state.Snapshot {
+// It is a variable so tests can read fresh state on every poll instead of
+// waiting out the scanner's cache.
+var snapshot = cachedSnapshot
+
+func cachedSnapshot(rt *daemon.Runtime) state.Snapshot {
 	snap, err := rt.Scanner.Snapshot(scanner.Include{})
 	if err != nil {
 		return rt.Scanner.Cached()
