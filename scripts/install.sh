@@ -128,26 +128,35 @@ add_to_path() {
 if echo "$PATH" | tr ':' '\n' | grep -qx "$INSTALL_DIR"; then
     dim "sonar is already in PATH"
 else
-    modified=false
+    modified=""
     current_shell="$(basename "${SHELL:-bash}")"
 
     case "$current_shell" in
         zsh)
-            add_to_path "$HOME/.zshrc" "~/.zshrc" && modified=true
+            # A fresh macOS account has no ~/.zshrc; zsh reads it once it exists.
+            touch "$HOME/.zshrc"
+            add_to_path "$HOME/.zshrc" "~/.zshrc" && modified="~/.zshrc"
             ;;
         bash)
             if [ -f "$HOME/.bashrc" ]; then
-                add_to_path "$HOME/.bashrc" "~/.bashrc" && modified=true
+                add_to_path "$HOME/.bashrc" "~/.bashrc" && modified="~/.bashrc"
             elif [ -f "$HOME/.bash_profile" ]; then
-                add_to_path "$HOME/.bash_profile" "~/.bash_profile" && modified=true
+                add_to_path "$HOME/.bash_profile" "~/.bash_profile" && modified="~/.bash_profile"
             fi
             ;;
     esac
 
-    if [ "$modified" = true ]; then
-        echo ""
+    echo ""
+    if [ -n "$modified" ]; then
         info "Restart your terminal or run:"
-        dim "  source ~/.${current_shell}rc"
+        dim "  source $modified"
+    else
+        info "$INSTALL_DIR is not in your PATH. Add it to your shell's startup file:"
+        if [ "$current_shell" = "fish" ]; then
+            dim "  fish_add_path $INSTALL_DIR"
+        else
+            dim "  export PATH=\"$INSTALL_DIR:\$PATH\""
+        fi
     fi
 fi
 
