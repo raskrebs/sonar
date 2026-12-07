@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/raskrebs/sonar/internal/display"
@@ -56,5 +57,24 @@ func TestDefaultColumnsIncludeGroup(t *testing.T) {
 	}
 	if err := ValidateColumns([]string{"group", "tag"}); err != nil {
 		t.Errorf("group and its tag alias must both be valid columns: %v", err)
+	}
+}
+
+// TestListRefusesAnUnknownColumnOrSort before scanning, instead of printing an
+// empty column or quietly sorting by port.
+func TestListRefusesAnUnknownColumnOrSort(t *testing.T) {
+	for flag, value := range map[string]string{"columns": "port,bogus", "sort": "bogus"} {
+		t.Run(flag, func(t *testing.T) {
+			f := listCmd.Flags().Lookup(flag)
+			was := f.Value.String()
+			t.Cleanup(func() { _ = f.Value.Set(was); f.Changed = false })
+			if err := listCmd.Flags().Set(flag, value); err != nil {
+				t.Fatal(err)
+			}
+			err := listRun(listCmd, nil)
+			if err == nil || !strings.Contains(err.Error(), "bogus") {
+				t.Errorf("--%s %s: err = %v, want it refused", flag, value, err)
+			}
+		})
 	}
 }
