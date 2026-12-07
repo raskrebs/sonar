@@ -70,3 +70,43 @@ func resolvePort(ctx context.Context, arg string, remote bool) (int, error) {
 	}
 	return row.Port, nil
 }
+
+// portlessServiceLog is the log file of a running service that holds no port,
+// like a worker: it has no port to name, but sonar started it and wrote its
+// output to a file. ok is false when arg is not such a service, and the
+// caller goes on to read arg as a port or a service with one.
+func portlessServiceLog(ctx context.Context, arg string) (run rpc.RunRecord, ok bool, err error) {
+	if _, err := strconv.Atoi(arg); err == nil {
+		return run, false, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return run, false, nil
+	}
+	index := groups.NewIndex()
+	index.Observe(wd)
+	cfg := index.NearestFor(wd)
+	if cfg == nil {
+		return run, false, nil
+	}
+	svc, found := cfg.ServiceNamed(arg)
+	if !found || svc.Port > 0 || svc.PortAuto {
+		return run, false, nil
+	}
+	notRunning := fmt.Errorf("%s is not running\nhint: `sonar up --only %s` starts it", arg, arg)
+	c, err := connectRunningDaemon(ctx)
+	if err != nil {
+		return run, true, notRunning
+	}
+	defer c.Close()
+	var out rpc.RunsListResult
+	if err := c.Call(ctx, "runs.list", rpc.Empty{}, &out); err != nil {
+		return run, true, daemonError(err)
+	}
+	for _, r := range out.Runs {
+		if r.Name == svc.Name && r.ConfigPath == cfg.Path && r.LogPath != "" {
+			return r, true, nil
+		}
+	}
+	return run, true, notRunning
+}
