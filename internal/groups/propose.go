@@ -1,6 +1,7 @@
 package groups
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -145,11 +146,17 @@ func uniqueName(candidate string, port int, used map[string]bool) string {
 }
 
 // Marshal renders a config as the bytes to write to disk, with the generated
-// header on top.
+// header on top. It indents by two spaces like every later edit does (see
+// encode), so the first `sonar groups add` does not reindent the whole file.
 func Marshal(cfg *Config) ([]byte, error) {
-	body, err := yaml.Marshal(cfg)
-	if err != nil {
+	var body bytes.Buffer
+	enc := yaml.NewEncoder(&body)
+	enc.SetIndent(2)
+	if err := enc.Encode(cfg); err != nil {
 		return nil, err
 	}
-	return append([]byte(header), body...), nil
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return append([]byte(header), body.Bytes()...), nil
 }
