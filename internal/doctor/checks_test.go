@@ -151,6 +151,17 @@ func TestProjectConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("a misspelt key warns with the key it was meant to be", func(t *testing.T) {
+		env := fakeEnv(t)
+		write(t, filepath.Join(env.Project, groups.ConfigName),
+			"name: demo\nservices:\n  - name: api\n    prot: 3000\n")
+		got := run(t, env, checkProjectConfig)
+		wantStatus(t, got, StatusWarn)
+		if !strings.Contains(got.Summary, `"prot"`) || !strings.Contains(got.Summary, `"port"`) {
+			t.Errorf("summary = %q, want the typo and its guess", got.Summary)
+		}
+	})
+
 	t.Run("present and valid", func(t *testing.T) {
 		env := fakeEnv(t)
 		write(t, filepath.Join(env.Project, groups.ConfigName),
