@@ -524,3 +524,90 @@ func TestOptionDefaults(t *testing.T) {
 		t.Error("--force is already the strongest signal; nothing to escalate to")
 	}
 }
+
+// A foreground `docker compose up` run exits by itself once `docker stop` has
+// taken its container down. By the time the killer signals the run, the
+// process is gone: that is the goal state, so the row is a success.
+func TestProcessThatExitsAfterTheDockerStopCountsAsStopped(t *testing.T) {
+	w := newWorld(npmTree())
+	w.alive[700] = true // `docker compose up postgres`
+	snapshot := []ports.ListeningPort{listener(5544, 900, func(lp *ports.ListeningPort) {
+		lp.Type = ports.PortTypeDocker
+		lp.DockerContainer = "pg"
+	})}
+	e := w.engine()
+	e.dockerStop = func(name string) error {
+		w.stopped = append(w.stopped, name)
+		// Compose sees its container stop and exits.
+		w.alive[700] = false
+		w.failKil[700] = codedf(CodeNotFound, "", "PID 700 is already gone")
+		return nil
+	}
+
+	results := e.kill(context.Background(), snapshot,
+		[]Target{{Port: 5544}, {PID: 700}}, Options{Tree: true})
+
+	if len(results) != 2 {
+		t.Fatalf("results = %+v, want the container and the run", results)
+	}
+	for _, r := range results {
+		if !r.OK || r.Error != "" {
+			t.Fatalf("row %+v failed; a process already gone is stopped", r)
+		}
+	}
+	if results[1].PID != 700 || results[1].Method != state.MethodNone {
+		t.Fatalf("run row = %+v, want pid 700 with method none (nothing left to signal)", results[1])
+	}
+}
+
+// The same run, gone before the killer even resolves it: a pid sonar's own
+// registry handed over existed, so with GoneIsStopped it is stopped too.
+func TestRegisteredPIDGoneBeforeResolveCountsAsStopped(t *testing.T) {
+	w := newWorld(npmTree())
+	results := w.engine().kill(context.Background(), nil,
+		[]Target{{PID: 700}}, Options{Tree: true, GoneIsStopped: true})
+
+	if len(results) != 1 || !results[0].OK || results[0].Method != state.MethodNone || results[0].PID != 700 {
+		t.Fatalf("results = %+v, want one ok row with method none", results)
+	}
+	if len(w.signals) != 0 {
+		t.Fatalf("signalled a pid that is gone: %+v", w.signals)
+	}
+}
+
+// A pid the user typed that does not exist is still not_found: only pids sonar
+// knows existed are excused.
+func TestUnknownPIDIsStillANotFoundRow(t *testing.T) {
+	w := newWorld(npmTree())
+	results := w.engine().kill(context.Background(), nil, []Target{{PID: 700}}, Options{})
+	if len(results) != 1 || results[0].OK {
+		t.Fatalf("results = %+v, want one failed row", results)
+	}
+}
+
+// A process that is still there after SIGKILL is a real failure, and so is one
+// sonar may not signal; neither is excused as "gone".
+func TestPermissionDeniedOnEscalationStillFails(t *testing.T) {
+	w := newWorld(npmTree())
+	w.open[3000] = true
+	w.failKil[200] = nil
+	snapshot := []ports.ListeningPort{listener(3000, 200)}
+	e := w.engine()
+	sent := 0
+	e.signalProc = func(pid int, force bool) error {
+		sent++
+		if force {
+			return permissionErr(pid, errors.New("operation not permitted"))
+		}
+		return nil
+	}
+
+	results := e.kill(context.Background(), snapshot, []Target{{Port: 3000}}, Options{Grace: time.Second})
+
+	if len(results) != 1 || results[0].OK || results[0].Method != state.MethodSIGKILL {
+		t.Fatalf("results = %+v, want a failed sigkill row", results)
+	}
+	if sent != 2 {
+		t.Fatalf("sent %d signals, want SIGTERM then SIGKILL", sent)
+	}
+}

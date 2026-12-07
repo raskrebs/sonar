@@ -346,3 +346,23 @@ func TestKillTargetsSeeAFileGroup(t *testing.T) {
 		t.Fatalf("targets = %+v, want %+v", targets, want)
 	}
 }
+
+// A target that was already gone when sonar reached it is the goal state: the
+// line says so, it counts as stopped, and the command exits 0.
+func TestReportKillAlreadyGoneIsStopped(t *testing.T) {
+	display.NoColor = true
+	results := []killer.Result{
+		{Host: "localhost", Port: 5544, Name: "postgres", Method: state.MethodDockerStop, OK: true},
+		{Host: "localhost", PID: 700, Name: "docker", Method: state.MethodNone, OK: true},
+	}
+	var buf bytes.Buffer
+	if err := reportKill(&buf, results, nil, false, false); err != nil {
+		t.Fatalf("err = %v, want nil: nothing failed", err)
+	}
+	got := buf.String()
+	for _, want := range []string{"already stopped docker (PID 700)", "2/2 stopped."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output is missing %q:\n%s", want, got)
+		}
+	}
+}

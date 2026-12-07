@@ -99,11 +99,15 @@ func handleGroupsKill(ctx context.Context, req *Request) (any, error) {
 		DryRun: p.DryRun,
 		Ports:  killerRows(snap),
 	}
+	if !opts.DryRun {
+		// A release stops every run in the group, not only those that own a
+		// port, so all of them are marked before anything is killed: a run
+		// that exits by itself when the ports go down (a foreground `docker
+		// compose up` once its container is stopped) was stopped, not exited.
+		req.Runtime.Runs().Stopping(append(runRoots(snap, targets), runPIDs...))
+	}
 	var rows []state.KillResult
 	if len(targets) > 0 {
-		if !opts.DryRun {
-			req.Runtime.Runs().Stopping(runRoots(snap, targets))
-		}
 		rows = killer.KillPorts(ctx, targets, opts)
 	}
 	if p.Release && !p.DryRun {
@@ -117,6 +121,9 @@ func handleGroupsKill(ctx context.Context, req *Request) (any, error) {
 		if len(pidTargets) > 0 {
 			tree := opts
 			tree.Tree = true
+			// These pids came from the registry, so each was a live run; one
+			// that has exited since is stopped, which is the point.
+			tree.GoneIsStopped = true
 			req.Runtime.Runs().Stopping(runRoots(snap, pidTargets))
 			rows = append(rows, killer.KillPorts(ctx, pidTargets, tree)...)
 		}

@@ -378,6 +378,10 @@ func killVerb(r killer.Result, dryRun bool) string {
 	if dryRun {
 		return "would " + string(r.Method)
 	}
+	if r.OK && r.Method == state.MethodNone {
+		// Nothing was sent: it had exited by the time sonar got to it.
+		return "already stopped"
+	}
 	return string(r.Method)
 }
 
