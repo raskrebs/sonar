@@ -21,11 +21,7 @@ func execDockerLogs(container string) error {
 		return fmt.Errorf("docker not found in PATH")
 	}
 
-	args := []string{"docker", "logs"}
-	if logsFollow {
-		args = append(args, "-f")
-	}
-	args = append(args, container)
+	args := append([]string{"docker"}, dockerLogsArgs(container)...)
 
 	return syscall.Exec(dockerPath, args, os.Environ())
 }
@@ -52,11 +48,7 @@ func tailLogSources(sources []ports.LogSource) error {
 		return fmt.Errorf("tail not found in PATH")
 	}
 
-	args := []string{"tail"}
-	if logsFollow {
-		args = append(args, "-f")
-	}
-	args = append(args, paths...)
+	args := tailArgs(paths)
 
 	return syscall.Exec(tailPath, args, os.Environ())
 }
@@ -107,11 +99,7 @@ func tailProcFD(pid int) error {
 		return fmt.Errorf("tail not found in PATH")
 	}
 
-	args := []string{"tail"}
-	if logsFollow {
-		args = append(args, "-f")
-	}
-	args = append(args, paths...)
+	args := tailArgs(paths)
 
 	return syscall.Exec(tailPath, args, os.Environ())
 }
