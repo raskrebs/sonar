@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"fmt"
+	"path"
 	"runtime"
 
 	"github.com/raskrebs/sonar/internal/display"
+	"github.com/raskrebs/sonar/internal/remoteinstall"
 	"github.com/raskrebs/sonar/internal/selfupdate"
 	"github.com/spf13/cobra"
 )
@@ -46,15 +48,22 @@ func updateRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// The same sha256 `sonar remote install` checks a download against.
+	_, sum, err := remoteinstall.GitHubResolver(cmd.Context(), release.TagName, path.Base(assetURL))
+	if err != nil {
+		return err
+	}
+
 	if dryRunFlag {
 		fmt.Printf("Would update sonar %s -> %s\n", selfupdate.Version, release.TagName)
 		fmt.Printf("Download: %s\n", assetURL)
+		fmt.Printf("sha256:   %s\n", sum)
 		return nil
 	}
 
 	fmt.Printf("Downloading sonar %s for %s...\n", release.TagName, display.Dim(fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH)))
 
-	if err := selfupdate.DownloadAndReplace(assetURL); err != nil {
+	if err := selfupdate.DownloadAndReplace(assetURL, sum); err != nil {
 		return fmt.Errorf("update failed: %w", err)
 	}
 
