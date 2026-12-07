@@ -121,7 +121,7 @@ func (Token) MarshalYAML() (any, error)    { return nil, errMarshalToken }
 type Session struct {
 	Token   Token
 	Account Account
-	// Relay is the origin that issued the token, e.g. https://relay.trysonar.dev.
+	// Relay is the origin that issued the token, e.g. https://relay.sonar.website.
 	Relay string
 	// SavedAt is stamped by Save and decides which copy wins when both
 	// backends hold one.

@@ -225,7 +225,7 @@ func (m *Manager) Register(ctx context.Context, token, relay string) (rpc.Sessio
 		origin, err := config.Origin(relay)
 		if err != nil {
 			return rpc.SessionRegisterResult{}, rpc.NewError(rpc.CodeInvalidParams,
-				"relay is not a URL: "+err.Error(), `{"relay": "https://relay.trysonar.dev"}`)
+				"relay is not a URL: "+err.Error(), `{"relay": "https://relay.sonar.website"}`)
 		}
 		if origin != m.relay {
 			return rpc.SessionRegisterResult{}, rpc.NewError(rpc.CodeInvalidParams,

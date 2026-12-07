@@ -22,12 +22,12 @@ func TestRelaySessionNamesTheAccountAndTheStore(t *testing.T) {
 	env := withSession(fakeEnv(t), &rpc.SessionStatusResult{
 		SignedIn: true,
 		StoredIn: "keychain",
-		Relay:    "https://relay.trysonar.dev",
+		Relay:    "https://relay.sonar.website",
 		Account:  &rpc.SessionAccount{ID: "acct_1", DisplayName: "Rasmus", Email: "rasmus@example.com"},
 	})
 	got := run(t, env, checkRelaySession)
 	wantStatus(t, got, StatusOK)
-	if !strings.Contains(got.Summary, "Rasmus") || !strings.Contains(got.Summary, "relay.trysonar.dev") {
+	if !strings.Contains(got.Summary, "Rasmus") || !strings.Contains(got.Summary, "relay.sonar.website") {
 		t.Errorf("summary = %q, want the account and the relay", got.Summary)
 	}
 	if !strings.Contains(got.Detail, "keychain") {
@@ -41,7 +41,7 @@ func TestRelaySessionNamesTheFileStore(t *testing.T) {
 	env := withSession(fakeEnv(t), &rpc.SessionStatusResult{
 		SignedIn: true,
 		StoredIn: "file",
-		Relay:    "https://relay.trysonar.dev",
+		Relay:    "https://relay.sonar.website",
 		Account:  &rpc.SessionAccount{ID: "acct_1", Email: "rasmus@example.com"},
 	})
 	got := run(t, env, checkRelaySession)
@@ -57,7 +57,7 @@ func TestRelaySessionNamesTheFileStore(t *testing.T) {
 
 // No session is not a problem. Nothing but sharing needs an account.
 func TestRelaySessionIsOKWithNoSession(t *testing.T) {
-	env := withSession(fakeEnv(t), &rpc.SessionStatusResult{Relay: "https://relay.trysonar.dev"})
+	env := withSession(fakeEnv(t), &rpc.SessionStatusResult{Relay: "https://relay.sonar.website"})
 	got := run(t, env, checkRelaySession)
 	wantStatus(t, got, StatusOK)
 	if !strings.Contains(got.Summary, "not signed in") {
@@ -69,7 +69,7 @@ func TestRelaySessionIsOKWithNoSession(t *testing.T) {
 // reason, which is the whole reason credentials.Load wraps one.
 func TestRelaySessionWarnsWithTheStoresReason(t *testing.T) {
 	env := withSession(fakeEnv(t), &rpc.SessionStatusResult{
-		Relay:  "https://relay.trysonar.dev",
+		Relay:  "https://relay.sonar.website",
 		Reason: "refusing to read /home/x/.config/sonar/credentials.json: the directory is writable by others",
 	})
 	got := run(t, env, checkRelaySession)

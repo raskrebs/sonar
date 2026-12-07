@@ -72,14 +72,14 @@ func TestControlURL(t *testing.T) {
 		in, want string
 		bad      bool
 	}{
-		{in: "https://relay.trysonar.dev", want: "wss://relay.trysonar.dev/v1/tunnel"},
+		{in: "https://relay.sonar.website", want: "wss://relay.sonar.website/v1/tunnel"},
 		{in: "http://127.0.0.1:8788", want: "ws://127.0.0.1:8788/v1/tunnel"},
 		{in: "http://127.0.0.1:8788/", want: "ws://127.0.0.1:8788/v1/tunnel"},
-		{in: "wss://relay.trysonar.dev/v1/tunnel", want: "wss://relay.trysonar.dev/v1/tunnel"},
+		{in: "wss://relay.sonar.website/v1/tunnel", want: "wss://relay.sonar.website/v1/tunnel"},
 		{in: "ws://127.0.0.1:8788/custom", want: "ws://127.0.0.1:8788/custom"},
 		{in: "", bad: true},
-		{in: "relay.trysonar.dev", bad: true},
-		{in: "ftp://relay.trysonar.dev", bad: true},
+		{in: "relay.sonar.website", bad: true},
+		{in: "ftp://relay.sonar.website", bad: true},
 	} {
 		got, err := ControlURL(tc.in)
 		if tc.bad {
