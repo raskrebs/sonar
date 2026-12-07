@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/raskrebs/sonar/internal/daemon"
@@ -140,10 +141,10 @@ func daemonStatusRun(cmd *cobra.Command, _ []string) error {
 	fmt.Printf("version       %s (protocol %s)\n", hello.DaemonVersion, hello.ProtocolVersion)
 	fmt.Printf("uptime        %s\n", status.Uptime)
 	fmt.Printf("subscribers   %d\n", status.Subscribers)
-	fmt.Printf("scan interval %dms\n", status.ScanIntervalMs)
-	fmt.Printf("scan base     %dms\n", status.ScanBaseIntervalMs)
-	fmt.Printf("stats tick    %dms\n", status.StatsIntervalMs)
-	fmt.Printf("claim ttl     %dms\n", status.ClaimTTLMs)
+	fmt.Printf("scan interval %s\n", msDuration(int64(status.ScanIntervalMs)))
+	fmt.Printf("scan base     %s\n", msDuration(int64(status.ScanBaseIntervalMs)))
+	fmt.Printf("stats tick    %s\n", msDuration(int64(status.StatsIntervalMs)))
+	fmt.Printf("claim ttl     %s\n", msDuration(int64(status.ClaimTTLMs)))
 	fmt.Printf("scans         %d\n", status.Scans)
 	if status.LastScanAt != "" {
 		fmt.Printf("last scan     %s\n", status.LastScanAt)
@@ -275,4 +276,17 @@ func followFile(ctx context.Context, f *os.File) error {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+// msDuration renders a millisecond count the way the config file spells it:
+// 2s, 250ms, 12.5s, 24h, 1h30m.
+func msDuration(ms int64) string {
+	s := (time.Duration(ms) * time.Millisecond).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
