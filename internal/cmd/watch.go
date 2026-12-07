@@ -27,6 +27,9 @@ var watchCmd = &cobra.Command{
 	Use:   "watch",
 	Short: "Watch for port changes in real-time",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if intervalFlag <= 0 {
+			return fmt.Errorf("--interval must be longer than 0, got %s", intervalFlag)
+		}
 		showAll, _ := cmd.Flags().GetBool("all")
 		notifyFlag, _ = cmd.Flags().GetBool("notify")
 		watchStatsFlag, _ = cmd.Flags().GetBool("stats")
