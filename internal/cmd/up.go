@@ -76,7 +76,7 @@ func upRun(cmd *cobra.Command, args []string) error {
 	}
 	defer stream.Close()
 
-	return consumeStart(stream, upJSON)
+	return consumeStart(stream, upJSON, nameWidth(cfg))
 }
 
 // upParams turns the command line into groups.start params: a name when one was
@@ -161,7 +161,7 @@ func waitTimeoutParam(fs *pflag.FlagSet) (*int64, error) {
 // consumeStart prints one line per service as the daemon reports it, then the
 // summary. It exits non-zero when any service failed to start (spec, "Error
 // handling": a partial failure is still a failure).
-func consumeStart(stream *client.Stream, asJSON bool) error {
+func consumeStart(stream *client.Stream, asJSON bool, width int) error {
 	var chunks []rpc.GroupsStartChunk
 
 	for chunk := range stream.Chunks() {
@@ -171,7 +171,7 @@ func consumeStart(stream *client.Stream, asJSON bool) error {
 		}
 		chunks = append(chunks, c)
 		if !asJSON {
-			printStartChunk(c)
+			printStartChunk(c, width)
 		}
 	}
 
@@ -200,24 +200,42 @@ func consumeStart(stream *client.Stream, asJSON bool) error {
 	return nil
 }
 
-func printStartChunk(c rpc.GroupsStartChunk) {
+// nameWidth is the longest service name in cfg, so the lines a start prints
+// line up; 0 when the file is the daemon's to find.
+func nameWidth(cfg *groups.Config) int {
+	width := 0
+	if cfg != nil {
+		for _, s := range cfg.Services {
+			width = max(width, len(s.Name))
+		}
+	}
+	return width
+}
+
+// urlWidth fits the longest URL a service can be given, so a four-digit port's
+// pid lines up under a five-digit one's.
+var urlWidth = len(groups.URL(65535))
+
+func printStartChunk(c rpc.GroupsStartChunk, width int) {
+	name := display.Bold(padRight(c.Service, width))
 	switch {
 	case c.Error != "":
-		fmt.Printf("  %s %s  %s\n", display.Red("x"), display.Bold(c.Service), display.Dim(c.Error))
+		fmt.Printf("  %s %s  %s\n", display.Red("x"), name, display.Dim(c.Error))
 	case c.Skipped:
 		reason := c.Reason
 		if reason == "" {
 			reason = "already running"
 		}
-		fmt.Printf("  %s %s  %s\n", display.Dim("-"), display.Bold(c.Service), display.Dim(reason))
+		fmt.Printf("  %s %s  %s\n", display.Dim("-"), name, display.Dim(reason))
 	default:
 		// The address, not the port number: a terminal makes a URL clickable,
 		// and opening the thing you just started is the next thing you do.
 		where := display.Dim(fmt.Sprintf("pid %d  %s", c.PID, shortPath(c.LogPath)))
 		if c.Port > 0 {
-			where = display.Underline(groups.URL(c.Port)) + "  " + where
+			url := groups.URL(c.Port)
+			where = display.Underline(url) + padRight("", urlWidth-len(url)) + "  " + where
 		}
-		fmt.Printf("  %s %s  %s\n", display.Green("✓"), display.Bold(c.Service), where)
+		fmt.Printf("  %s %s  %s\n", display.Green("✓"), name, where)
 	}
 }
 
