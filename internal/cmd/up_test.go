@@ -152,3 +152,15 @@ func deref64(p *int64) any {
 	}
 	return *p
 }
+
+// TestUpParamsStartsAProjectOutsideHome: a checkout under /workspaces or /srv
+// is the user's own, and the daemon refuses it unless the CLI says so.
+func TestUpParamsStartsAProjectOutsideHome(t *testing.T) {
+	params, _, err := upParams([]string{"storefront"})
+	if err != nil {
+		t.Fatalf("upParams: %v", err)
+	}
+	if !params.AllowOutsideHome {
+		t.Error("allow_outside_home = false, want true: sonar up refuses a project outside $HOME")
+	}
+}

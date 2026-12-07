@@ -82,7 +82,13 @@ func upRun(cmd *cobra.Command, args []string) error {
 // upParams turns the command line into groups.start params: a name when one was
 // given, the config at or above the working directory otherwise.
 func upParams(args []string) (rpc.GroupsStartParams, *groups.Config, error) {
-	params := rpc.GroupsStartParams{HostParams: hostParams(), Only: upOnly}
+	params := rpc.GroupsStartParams{
+		HostParams: hostParams(),
+		Only:       upOnly,
+		// The CLI is the user: a project under /workspaces or /srv is theirs
+		// to start, as `sonar start -- <command>` already lets them.
+		AllowOutsideHome: true,
+	}
 	if !onRemoteHost() {
 		// The services run as if started from this shell. A remote host gets
 		// nothing: this machine's PATH means nothing on another one.

@@ -67,7 +67,13 @@ func startProject(cmd *cobra.Command, req *projectRequest) error {
 	}
 
 	path := req.cfg.Path
-	params := rpc.GroupsStartParams{ConfigPath: &path, Only: req.services, Env: callerEnv()}
+	params := rpc.GroupsStartParams{
+		ConfigPath: &path,
+		Only:       req.services,
+		Env:        callerEnv(),
+		// The CLI is the user: it may start a project anywhere.
+		AllowOutsideHome: true,
+	}
 	if params.WaitTimeoutMS, err = waitTimeoutParam(cmd.Flags()); err != nil {
 		return err
 	}
