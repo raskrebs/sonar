@@ -57,6 +57,12 @@ Examples:
 			}
 			portList = append(portList, p)
 		}
+		if waitTimeoutFlag <= 0 {
+			return fmt.Errorf("--timeout must be longer than 0, got %s", waitTimeoutFlag)
+		}
+		if waitIntervalFlag <= 0 {
+			return fmt.Errorf("--interval must be longer than 0, got %s", waitIntervalFlag)
+		}
 
 		// Set up interrupt handling
 		sigCh := make(chan os.Signal, 1)
