@@ -83,6 +83,38 @@ else
     wget -qO "$TMP_DIR/sonar.tar.gz" "$DOWNLOAD_URL"
 fi
 
+# Check the archive against the sha256 the release publishes, as `sonar update`
+# and `sonar remote install` do. A release from before checksums were
+# published is installed with a note.
+ASSET="$(basename "$DOWNLOAD_URL")"
+CHECKSUMS_URL="$(echo "$RELEASE_JSON" | grep -o '"browser_download_url": *"[^"]*/sonar_checksums.txt"' | head -1 | cut -d'"' -f4)"
+if [ -z "$CHECKSUMS_URL" ]; then
+    dim "release ${TAG} publishes no checksums; the download is not verified"
+else
+    if command -v curl &>/dev/null; then
+        curl -sfL "$CHECKSUMS_URL" -o "$TMP_DIR/checksums.txt" || error "Failed to download $CHECKSUMS_URL"
+    else
+        wget -qO "$TMP_DIR/checksums.txt" "$CHECKSUMS_URL" || error "Failed to download $CHECKSUMS_URL"
+    fi
+    WANT="$(awk -v n="$ASSET" '$2 == n || $2 == "*" n { print $1; exit }' "$TMP_DIR/checksums.txt")"
+    if command -v sha256sum &>/dev/null; then
+        GOT="$(sha256sum "$TMP_DIR/sonar.tar.gz" | cut -d' ' -f1)"
+    elif command -v shasum &>/dev/null; then
+        GOT="$(shasum -a 256 "$TMP_DIR/sonar.tar.gz" | cut -d' ' -f1)"
+    else
+        GOT=""
+    fi
+    if [ -z "$WANT" ]; then
+        error "sonar_checksums.txt does not list ${ASSET}"
+    elif [ -z "$GOT" ]; then
+        dim "no sha256sum or shasum here; the download is not verified"
+    elif [ "$GOT" != "$WANT" ]; then
+        error "${ASSET} has sha256 ${GOT}, but the release publishes ${WANT}"
+    else
+        success "Verified sha256 of ${ASSET}"
+    fi
+fi
+
 tar xzf "$TMP_DIR/sonar.tar.gz" -C "$TMP_DIR"
 
 # Install
