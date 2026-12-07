@@ -26,3 +26,13 @@ func TestWaitRefusesANonPositiveTimeoutOrInterval(t *testing.T) {
 		}
 	}
 }
+
+// TestWatchRefusesAZeroInterval, which panicked on the direct path.
+func TestWatchRefusesAZeroInterval(t *testing.T) {
+	was := intervalFlag
+	t.Cleanup(func() { intervalFlag = was })
+	intervalFlag = 0
+	if err := watchCmd.RunE(watchCmd, nil); err == nil || !strings.Contains(err.Error(), "--interval") {
+		t.Errorf("err = %v, want --interval refused", err)
+	}
+}
