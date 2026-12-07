@@ -72,74 +72,90 @@ var infoCmd = &cobra.Command{
 			}
 		}
 
-		printField("Port", display.BoldCyan(fmt.Sprintf("%d", lp.Port)))
-		printField("URL", display.Underline(lp.URL()))
-		printField("Process", lp.Process)
-		printField("PID", fmt.Sprintf("%d", lp.PID))
-		printField("Type", lp.Type.String())
-
-		if lp.Command != "" {
-			printField("Command", lp.Command)
-		}
-		if lp.User != "" {
-			printField("User", lp.User)
-		}
-		if lp.BindAddress != "" {
-			printField("Bind Address", lp.BindAddress)
-		}
-		if lp.IPVersion != "" {
-			printField("IP Version", lp.IPVersion)
-		}
-
-		fmt.Println()
-		fmt.Println(display.Bold("Stats:"))
-		printField("  CPU", fmt.Sprintf("%.1f%%", lp.CPUPercent))
-		if lp.MemoryRSS > 0 {
-			printField("  Memory", ports.FormatBytes(lp.MemoryRSS))
-		}
-		if lp.ThreadCount > 0 {
-			printField("  Threads", fmt.Sprintf("%d", lp.ThreadCount))
-		}
-		if lp.Uptime != "" {
-			printField("  Uptime", lp.Uptime)
-		}
-		if lp.State != "" {
-			printField("  State", lp.State)
-		}
-		printField("  Connections", fmt.Sprintf("%d", lp.Connections))
-
-		fmt.Println()
-		fmt.Println(display.Bold("Health:"))
-		printField("  Status", colorHealthInfo(lp.HealthStatus))
-		if lp.HealthCode > 0 {
-			printField("  Status Code", fmt.Sprintf("%d", lp.HealthCode))
-		}
-		if lp.HealthLatency > 0 {
-			printField("  Latency", fmt.Sprintf("%dms", lp.HealthLatency.Milliseconds()))
-		}
-
-		if lp.Type == ports.PortTypeDocker {
-			fmt.Println()
-			fmt.Println(display.Bold("Docker:"))
-			if lp.DockerContainer != "" {
-				printField("  Container", lp.DockerContainer)
-			}
-			if lp.DockerImage != "" {
-				printField("  Image", lp.DockerImage)
-			}
-			if lp.DockerContainerPort > 0 {
-				printField("  Container Port", fmt.Sprintf("%d", lp.DockerContainerPort))
-			}
-			if lp.DockerComposeService != "" {
-				printField("  Compose Service", lp.DockerComposeService)
-			}
-			if lp.DockerComposeProject != "" {
-				printField("  Compose Project", lp.DockerComposeProject)
-			}
-		}
-
+		printPortInfo(lp)
 		return nil
 	},
+}
+
+// printPortInfo prints the detail view of one port.
+func printPortInfo(lp *ports.ListeningPort) {
+	printField("Port", display.BoldCyan(fmt.Sprintf("%d", lp.Port)))
+	printField("URL", display.Underline(lp.URL()))
+	printField("Process", lp.Process)
+	printField("PID", fmt.Sprintf("%d", lp.PID))
+	printField("Type", lp.Type.String())
+
+	if lp.PPID > 0 {
+		printField("Parent PID", fmt.Sprintf("%d", lp.PPID))
+	}
+	if lp.Command != "" {
+		printField("Command", lp.Command)
+	}
+	if lp.Cwd != "" {
+		printField("Directory", shortPath(lp.Cwd))
+	}
+	if lp.Group != "" {
+		printField("Group", lp.Group)
+	}
+	if lp.Tag != "" {
+		printField("Service", lp.Tag)
+	}
+	if lp.User != "" {
+		printField("User", lp.User)
+	}
+	if lp.BindAddress != "" {
+		printField("Bind Address", lp.BindAddress)
+	}
+	if lp.IPVersion != "" {
+		printField("IP Version", lp.IPVersion)
+	}
+
+	fmt.Println()
+	fmt.Println(display.Bold("Stats:"))
+	printField("  CPU", fmt.Sprintf("%.1f%%", lp.CPUPercent))
+	if lp.MemoryRSS > 0 {
+		printField("  Memory", ports.FormatBytes(lp.MemoryRSS))
+	}
+	if lp.ThreadCount > 0 {
+		printField("  Threads", fmt.Sprintf("%d", lp.ThreadCount))
+	}
+	if lp.Uptime != "" {
+		printField("  Uptime", lp.Uptime)
+	}
+	if lp.State != "" {
+		printField("  State", lp.State)
+	}
+	printField("  Connections", fmt.Sprintf("%d", lp.Connections))
+
+	fmt.Println()
+	fmt.Println(display.Bold("Health:"))
+	printField("  Status", colorHealthInfo(lp.HealthStatus))
+	if lp.HealthCode > 0 {
+		printField("  Status Code", fmt.Sprintf("%d", lp.HealthCode))
+	}
+	if lp.HealthLatency > 0 {
+		printField("  Latency", fmt.Sprintf("%dms", lp.HealthLatency.Milliseconds()))
+	}
+
+	if lp.Type == ports.PortTypeDocker {
+		fmt.Println()
+		fmt.Println(display.Bold("Docker:"))
+		if lp.DockerContainer != "" {
+			printField("  Container", lp.DockerContainer)
+		}
+		if lp.DockerImage != "" {
+			printField("  Image", lp.DockerImage)
+		}
+		if lp.DockerContainerPort > 0 {
+			printField("  Container Port", fmt.Sprintf("%d", lp.DockerContainerPort))
+		}
+		if lp.DockerComposeService != "" {
+			printField("  Compose Service", lp.DockerComposeService)
+		}
+		if lp.DockerComposeProject != "" {
+			printField("  Compose Project", lp.DockerComposeProject)
+		}
+	}
 }
 
 // inspectPort resolves one port's detail view. The daemon answers from the
