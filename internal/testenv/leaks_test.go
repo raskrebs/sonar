@@ -50,7 +50,11 @@ func TestChildrenInheritTheRunRootAsTMPDIR(t *testing.T) {
 	if !sameDir(os.TempDir(), Root()) {
 		t.Fatalf("os.TempDir() = %s, want this run's root %s", os.TempDir(), Root())
 	}
-	RequireIsolated(t, t.TempDir())
+	// t.TempDir follows GOTMPDIR when it is set, not TMPDIR, so only without
+	// it does a test's own temp directory land in the run root (issue #93).
+	if os.Getenv("GOTMPDIR") == "" {
+		RequireIsolated(t, t.TempDir())
+	}
 
 	self, err := os.Executable()
 	if err != nil {
