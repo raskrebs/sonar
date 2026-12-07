@@ -25,3 +25,15 @@ func TestClaimTTLFlagLeavesTheDefaultToTheDaemon(t *testing.T) {
 		}
 	}
 }
+
+// TestClaimExpiryReadsLikeATime: a day left is "in 24h", not Go's "24h0m0s".
+func TestClaimExpiryReadsLikeATime(t *testing.T) {
+	at := time.Now().Add(24*time.Hour + 20*time.Second).Format(time.RFC3339)
+	if got := expiresIn(at); got != "in 24h" {
+		t.Errorf("expiresIn = %q, want %q", got, "in 24h")
+	}
+	at = time.Now().Add(90*time.Minute + 20*time.Second).Format(time.RFC3339)
+	if got := expiresIn(at); got != "in 1h30m" {
+		t.Errorf("expiresIn = %q, want %q", got, "in 1h30m")
+	}
+}

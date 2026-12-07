@@ -204,7 +204,7 @@ func expiresIn(at string) string {
 	if d <= 0 {
 		return "expired"
 	}
-	return "in " + d.Round(time.Minute).String()
+	return "in " + humanDuration(d.Round(time.Minute))
 }
 
 func claimTTL() (time.Duration, error) {
