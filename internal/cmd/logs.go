@@ -24,7 +24,7 @@ var logsCmd = &cobra.Command{
 	Use:               "logs <port|service>",
 	Short:             "Attach to a process and view its log output",
 	Args:              cobra.ExactArgs(1),
-	ValidArgsFunction: completePort,
+	ValidArgsFunction: completePortOrService,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		port, err := resolvePort(cmd.Context(), args[0], onRemoteHost())
 		if err != nil {
