@@ -28,7 +28,11 @@ var upCmd = &cobra.Command{
 	Short: "Start a group's services from its sonar.yaml",
 	Long: "Start every service the group's sonar.yaml declares, in depends_on\n" +
 		"order: a service waits for the ports its dependencies declare before it\n" +
-		"is started, and services that are already running are skipped.\n\n" +
+		"is started, and services that are already running are skipped. A\n" +
+		"service is reported started once its own port answers, so the URL\n" +
+		"printed next to it works straight away. A declared port that something\n" +
+		"else already holds is reported, with what holds it, and that service\n" +
+		"is not started.\n\n" +
 		"Each service runs detached in its own process group, with stdout and\n" +
 		"stderr in ~/.config/sonar/logs/<group>/<service>.log. Stop them all\n" +
 		"again with `sonar kill -g <group>`.\n\n" +

@@ -132,16 +132,34 @@ func run(ctx context.Context, rt *daemon.Runtime, s *daemon.Stream,
 			continue
 		}
 
+		if why := portTaken(rt, group, svc, book); why != "" {
+			fail(svc.Name, why)
+			continue
+		}
+
 		h, err := start(ctx, rt, cfg, group, svc, book, p, meta)
 		if err != nil {
 			rt.Logger.Warn("starting a service", "group", group, "service", svc.Name, "error", err)
 			fail(svc.Name, detail(err))
 			continue
 		}
-		_ = s.Send(rpc.GroupsStartChunk{
+		chunk := rpc.GroupsStartChunk{
 			Service: svc.Name, PID: h.PID, Port: h.PortHint, RunID: h.ID,
 			LogPath: h.LogPath, LogOffset: h.LogOffset,
-		})
+		}
+		// Reported started only once its own port answers, so the address a
+		// client prints next to the tick works the moment it is printed.
+		if err := awaitOwnPort(ctx, rt, group, svc, h); err != nil {
+			if ctx.Err() != nil {
+				return end
+			}
+			failed[svc.Name] = true
+			chunk.Error = err.Error()
+			_ = s.Send(chunk)
+			end.Errors = append(end.Errors, svc.Name)
+			continue
+		}
+		_ = s.Send(chunk)
 		end.Started = append(end.Started, svc.Name)
 	}
 	return end

@@ -373,7 +373,11 @@ sonar up --json
 start it on another host. It starts every service the group's `sonar.yaml`
 declares, in `depends_on` order:
 a service waits for the ports its dependencies declare before it is started, and
-one that is already listening is skipped. Each runs detached in its own process
+one that is already listening is skipped. A service is reported started once its
+own port answers (within 30 seconds), so the URL next to it works the moment it
+is printed. A declared port that something else already listens on — another
+project's server, a container — is reported with the process, its pid and its
+group, and that service is not started. Each runs detached in its own process
 group, with its output in `~/.config/sonar/logs/<group>/<service>.log`, and with
 the environment of the shell you ran `sonar up` in, plus `PORT` for a service
 with a port.
