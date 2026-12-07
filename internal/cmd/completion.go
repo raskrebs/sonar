@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 
 	"github.com/raskrebs/sonar/internal/docker"
+	"github.com/raskrebs/sonar/internal/groups"
 	"github.com/raskrebs/sonar/internal/ports"
 	"github.com/spf13/cobra"
 )
@@ -85,4 +87,25 @@ func completePort(cmd *cobra.Command, args []string, toComplete string) ([]strin
 	}
 
 	return completions, cobra.ShellCompDirectiveNoFileComp
+}
+
+// completePortOrService completes a `<port|service>` argument: the listening
+// ports, then the services of the nearest sonar.yaml that have a port.
+func completePortOrService(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	completions, directive := completePort(cmd, args, toComplete)
+	if len(args) > 0 || directive == cobra.ShellCompDirectiveError {
+		return completions, directive
+	}
+	if wd, err := os.Getwd(); err == nil {
+		index := groups.NewIndex()
+		index.Observe(wd)
+		if cfg := index.NearestFor(wd); cfg != nil {
+			for _, s := range cfg.Services {
+				if s.Port > 0 || s.PortAuto {
+					completions = append(completions, s.Name+"\tservice in "+cfg.Name)
+				}
+			}
+		}
+	}
+	return completions, directive
 }

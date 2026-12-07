@@ -73,3 +73,24 @@ func TestResolvePortByServiceName(t *testing.T) {
 		t.Errorf("db on a remote host: err = %v, want invalid port", err)
 	}
 }
+
+// TestServiceNamesComplete: the names a `<port|service>` argument accepts are
+// offered by tab, the portless ones left out.
+func TestServiceNamesComplete(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, groups.ConfigName), []byte(
+		"name: demo\nservices:\n"+
+			"  - name: web\n    cmd: npm run dev\n    port: auto\n"+
+			"  - name: worker\n    cmd: node worker.js\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, dir)
+	got, _ := completePortOrService(openCmd, nil, "")
+	joined := strings.Join(got, "\n")
+	if !strings.Contains(joined, "web\t") {
+		t.Errorf("completions lack web:\n%s", joined)
+	}
+	if strings.Contains(joined, "worker\t") {
+		t.Errorf("completions offer worker, which has no port:\n%s", joined)
+	}
+}

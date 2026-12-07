@@ -17,7 +17,7 @@ var infoCmd = &cobra.Command{
 	Use:               "info <port|service>",
 	Short:             "Show detailed information about a port",
 	Args:              cobra.ExactArgs(1),
-	ValidArgsFunction: completePort,
+	ValidArgsFunction: completePortOrService,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		infoHost, _ := cmd.Flags().GetString("host")
 		port, err := resolvePort(cmd.Context(), args[0], infoHost != "")

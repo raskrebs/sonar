@@ -19,7 +19,7 @@ var openCmd = &cobra.Command{
 		"  sonar open 3000\n" +
 		"  sonar open web",
 	Args:              cobra.ExactArgs(1),
-	ValidArgsFunction: completePort,
+	ValidArgsFunction: completePortOrService,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		port, err := resolvePort(cmd.Context(), args[0], false)
 		if err != nil {

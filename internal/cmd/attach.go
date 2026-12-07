@@ -19,7 +19,7 @@ var attachCmd = &cobra.Command{
 For Docker containers, opens an interactive shell inside the container.
 For other services, opens a raw TCP connection to the port.`,
 	Args:              cobra.ExactArgs(1),
-	ValidArgsFunction: completePort,
+	ValidArgsFunction: completePortOrService,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		port, err := resolvePort(cmd.Context(), args[0], false)
 		if err != nil {
