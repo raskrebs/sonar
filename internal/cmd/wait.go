@@ -57,11 +57,13 @@ Examples:
 			}
 			portList = append(portList, p)
 		}
-		if waitTimeoutFlag <= 0 {
-			return fmt.Errorf("--timeout must be longer than 0, got %s", waitTimeoutFlag)
+		// The daemon takes both in whole milliseconds, so less than one would
+		// reach it as 0.
+		if waitTimeoutFlag < time.Millisecond {
+			return fmt.Errorf("--timeout must be at least 1ms, got %s", waitTimeoutFlag)
 		}
-		if waitIntervalFlag <= 0 {
-			return fmt.Errorf("--interval must be longer than 0, got %s", waitIntervalFlag)
+		if waitIntervalFlag < time.Millisecond {
+			return fmt.Errorf("--interval must be at least 1ms, got %s", waitIntervalFlag)
 		}
 
 		// Set up interrupt handling

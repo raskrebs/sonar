@@ -7,7 +7,8 @@ import (
 )
 
 // TestWaitRefusesANonPositiveTimeoutOrInterval: a zero --interval used to
-// panic in the direct path, and a negative --timeout reached the daemon.
+// panic in the direct path, and a negative or sub-millisecond --timeout
+// reached the daemon as one it refuses.
 func TestWaitRefusesANonPositiveTimeoutOrInterval(t *testing.T) {
 	timeout, interval := waitTimeoutFlag, waitIntervalFlag
 	t.Cleanup(func() { waitTimeoutFlag, waitIntervalFlag = timeout, interval })
@@ -18,6 +19,8 @@ func TestWaitRefusesANonPositiveTimeoutOrInterval(t *testing.T) {
 	}{
 		{-5 * time.Second, time.Second, "--timeout"},
 		{time.Second, 0, "--interval"},
+		{500 * time.Microsecond, time.Second, "--timeout"},
+		{time.Second, 500 * time.Microsecond, "--interval"},
 	} {
 		waitTimeoutFlag, waitIntervalFlag = tc.timeout, tc.interval
 		err := waitCmd.RunE(waitCmd, []string{"1"})
