@@ -167,9 +167,12 @@ else
 
     case "$current_shell" in
         zsh)
-            # A fresh macOS account has no ~/.zshrc; zsh reads it once it exists.
-            touch "$HOME/.zshrc"
-            add_to_path "$HOME/.zshrc" "~/.zshrc" && modified="~/.zshrc"
+            # A fresh macOS account has no .zshrc; zsh reads it once it exists,
+            # from ZDOTDIR when that is set.
+            zshrc="${ZDOTDIR:-$HOME}/.zshrc"
+            zshrc_label="${zshrc/#$HOME/~}"
+            touch "$zshrc"
+            add_to_path "$zshrc" "$zshrc_label" && modified="$zshrc_label"
             ;;
         bash)
             if [ -f "$HOME/.bashrc" ]; then
