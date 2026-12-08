@@ -180,29 +180,35 @@ func projectConfigResult(path string, shadowed []string) rpc.DoctorCheck {
 			Fix:     "move anything you still need into " + base + ", then delete " + strings.Join(names, " and "),
 		}
 	}
-	if unknown := groups.UnknownKeys(path); len(unknown) > 0 {
-		lines := make([]string, len(unknown))
-		for i, u := range unknown {
-			lines[i] = u.String()
+	var unknown []string
+	for _, u := range groups.UnknownKeys(path) {
+		unknown = append(unknown, u.String())
+	}
+	// The rename is the one finding --fix can act on, so it leads even when
+	// the file also holds a key sonar does not read; that key is still named.
+	if groups.IsLegacyName(base) {
+		detail := path + " still works; new projects get " + groups.ConfigName
+		if len(unknown) > 0 {
+			detail += "\n" + strings.Join(unknown, "\n")
 		}
-		summary := fmt.Sprintf("group %q: %s", cfg.Name, lines[0])
-		if len(lines) > 1 {
-			summary += fmt.Sprintf(" (and %d more)", len(lines)-1)
+		return rpc.DoctorCheck{
+			Status:  StatusWarn,
+			Summary: fmt.Sprintf("%s, under the old name %s", summary, base),
+			Detail:  detail,
+			Fix:     "git mv " + base + " " + groups.ConfigName,
+			Fixable: true,
+		}
+	}
+	if len(unknown) > 0 {
+		summary := fmt.Sprintf("group %q: %s", cfg.Name, unknown[0])
+		if len(unknown) > 1 {
+			summary += fmt.Sprintf(" (and %d more)", len(unknown)-1)
 		}
 		return rpc.DoctorCheck{
 			Status:  StatusWarn,
 			Summary: summary,
-			Detail:  strings.Join(lines, "\n"),
+			Detail:  strings.Join(unknown, "\n"),
 			Fix:     "edit " + path,
-		}
-	}
-	if groups.IsLegacyName(base) {
-		return rpc.DoctorCheck{
-			Status:  StatusWarn,
-			Summary: fmt.Sprintf("%s, under the old name %s", summary, base),
-			Detail:  path + " still works; new projects get " + groups.ConfigName,
-			Fix:     "git mv " + base + " " + groups.ConfigName,
-			Fixable: true,
 		}
 	}
 	return rpc.DoctorCheck{

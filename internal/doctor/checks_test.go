@@ -162,6 +162,20 @@ func TestProjectConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("an old name with a misspelt key stays fixable and names both", func(t *testing.T) {
+		env := fakeEnv(t)
+		write(t, filepath.Join(env.Project, groups.LegacyConfigName),
+			"name: demo\nservices:\n  - name: api\n    notes: hi\n")
+		got := run(t, env, checkProjectConfig)
+		wantStatus(t, got, StatusWarn)
+		if !got.Fixable || !strings.Contains(got.Fix, "git mv") {
+			t.Errorf("fixable = %v, fix = %q; want the rename --fix runs", got.Fixable, got.Fix)
+		}
+		if !strings.Contains(got.Detail, `"notes"`) {
+			t.Errorf("detail = %q, want the unknown key named too", got.Detail)
+		}
+	})
+
 	t.Run("present and valid", func(t *testing.T) {
 		env := fakeEnv(t)
 		write(t, filepath.Join(env.Project, groups.ConfigName),
