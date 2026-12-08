@@ -46,7 +46,7 @@ func TestKnownKeysMatchTheStructs(t *testing.T) {
 		typ   reflect.Type
 		known []string
 	}{{reflect.TypeOf(Config{}), knownConfigKeys}, {reflect.TypeOf(Service{}), knownServiceKeys}} {
-		for i := 0; i < tc.typ.NumField(); i++ {
+		for i := range tc.typ.NumField() {
 			name, _, _ := strings.Cut(tc.typ.Field(i).Tag.Get("yaml"), ",")
 			if name == "" || name == "-" {
 				continue
