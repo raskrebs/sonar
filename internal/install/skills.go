@@ -10,13 +10,37 @@ import (
 
 // SkillVersion is bumped whenever the bundled skill changes meaningfully; it
 // appears in the managed marker so a stale install can be recognised.
-const SkillVersion = 1
+const SkillVersion = 2
 
 //go:embed skill/SKILL.md
 var skillMarkdown string
 
-// SkillContent is the exact bytes `sonar install skills` writes.
+//go:embed skill/references/sonar-yaml.md
+var sonarYAMLReference string
+
+// SkillContent is the exact bytes `sonar install skills` writes to SKILL.md.
 func SkillContent() string { return skillMarkdown }
+
+// SkillReference is the sonar.yaml guide the skill links to. It is installed
+// next to SKILL.md, and `sonar init --agent` sends the same text in its
+// prompt, so the two can never teach different formats.
+func SkillReference() string { return sonarYAMLReference }
+
+// ReferencePath is where the sonar.yaml guide goes for a skill at skillPath.
+func ReferencePath(skillPath string) string {
+	return filepath.Join(filepath.Dir(skillPath), "references", "sonar-yaml.md")
+}
+
+// SkillCurrent reports whether the skill at skillPath, and the guide beside
+// it, are exactly what this sonar would write.
+func SkillCurrent(skillPath string) bool {
+	skill, err := os.ReadFile(skillPath)
+	if err != nil || string(skill) != SkillContent() {
+		return false
+	}
+	ref, err := os.ReadFile(ReferencePath(skillPath))
+	return err == nil && string(ref) == SkillReference()
+}
 
 // markerPrefix matches any version of the managed marker.
 const markerPrefix = "<!-- managed by sonar; version "
@@ -51,7 +75,7 @@ func InstallSkill(path string, force bool) (Action, error) {
 	existing, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		if string(existing) == SkillContent() {
+		if SkillCurrent(path) {
 			return ActionUnchanged, nil
 		}
 		if !force && !IsManaged(string(existing)) {
@@ -66,6 +90,13 @@ func InstallSkill(path string, force bool) (Action, error) {
 	}
 	if err := os.WriteFile(path, []byte(SkillContent()), 0o644); err != nil {
 		return ActionSkipped, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	ref := ReferencePath(path)
+	if err := os.MkdirAll(filepath.Dir(ref), 0o755); err != nil {
+		return ActionSkipped, fmt.Errorf("could not create %s: %w", filepath.Dir(ref), err)
+	}
+	if err := os.WriteFile(ref, []byte(SkillReference()), 0o644); err != nil {
+		return ActionSkipped, fmt.Errorf("could not write %s: %w", ref, err)
 	}
 	return ActionWrote, nil
 }

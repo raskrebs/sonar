@@ -55,6 +55,35 @@ func TestInstallSkillWritesFile(t *testing.T) {
 	}
 }
 
+func TestInstallSkillWritesTheGuideBesideIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude", "skills", "sonar", "SKILL.md")
+	if _, err := InstallSkill(path, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", "sonar-yaml.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != SkillReference() {
+		t.Error("written guide does not match the bundled one")
+	}
+	if !strings.Contains(SkillContent(), "references/sonar-yaml.md") {
+		t.Error("SKILL.md does not link the guide it installs")
+	}
+
+	// A skill whose guide went missing is rewritten, not reported unchanged.
+	if err := os.Remove(ReferencePath(path)); err != nil {
+		t.Fatal(err)
+	}
+	act, err := InstallSkill(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if act != ActionWrote {
+		t.Errorf("action = %q, want %q", act, ActionWrote)
+	}
+}
+
 func TestInstallSkillIsIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "SKILL.md")
 	if _, err := InstallSkill(path, false); err != nil {

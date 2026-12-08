@@ -29,6 +29,11 @@ type Context struct {
 	// which is exactly the case when someone is migrating — so the checks the
 	// prompt asks for name this binary rather than a bare `sonar`.
 	Sonar string
+	// Name is the project name the file should carry: the repository's,
+	// never the `<repo>@<worktree>` a linked worktree resolves to.
+	Name string
+	// Reference is the sonar.yaml guide the installed skill also carries.
+	Reference string
 	// HasSkill says the sonar agent skill is installed, so the prompt can
 	// point at it instead of repeating it.
 	HasSkill bool

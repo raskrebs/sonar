@@ -1,8 +1,8 @@
 ---
 name: sonar
-description: "Managing localhost ports and dev servers: starting services, freeing ports, picking free ports, cleaning up. Use whenever a task starts a server, hits 'address already in use', or needs to know what is running."
+description: "Managing localhost ports and dev servers: starting a project's services, freeing ports, picking free ports, cleaning up, and writing a project's sonar.yaml. Use whenever a task starts a server, runs a project locally, hits 'address already in use', needs to know what is running, or sets up how a multi-service project runs."
 ---
-<!-- managed by sonar; version 1 -->
+<!-- managed by sonar; version 2 -->
 
 # Sonar
 
@@ -31,10 +31,34 @@ Code hooks are installed it is already set. If it is unset and
 export SONAR_SESSION=claude-code:$CLAUDE_SESSION_ID
 ```
 
+## Projects with a sonar.yaml
+
+A `sonar.yaml` at the repository root says how the whole project runs. When
+there is one, use it instead of starting the pieces yourself:
+
+| Goal | Command |
+|---|---|
+| Start every service, in dependency order | `sonar up` |
+| Start some of them | `sonar up --only api,web` |
+| See each service's port, URL and env, without starting anything | `sonar env` |
+| Stop them and release their ports | `sonar down` |
+
+`sonar up` prints one line per service with its URL and log file; a service
+that failed is reported there and in its log. In a git worktree the same file
+gives every `port: auto` service a port of its own, so a worktree runs beside
+the main checkout without collisions. Use the URLs `sonar up` or `sonar env`
+print — never assume the port in the README.
+
+To write or change a `sonar.yaml`, read
+[references/sonar-yaml.md](references/sonar-yaml.md) first: the format,
+how to work out the services, compose and monorepo recipes, and what the file
+cannot express yet. Check the result with `sonar env` and `sonar doctor`.
+
 ## The rules
 
-1. **Start servers through sonar.** Run dev servers, APIs and databases as
-   `sonar start -- <command>`. Sonar infers the project from the git root,
+1. **Start servers through sonar.** With a `sonar.yaml`, `sonar up`. Otherwise,
+   or for a process the file does not declare, run dev servers, APIs and
+   databases as `sonar start -- <command>`. Sonar infers the project from the git root,
    attributes the process to this session, captures logs, and makes cleanup
    possible later. Never background a server with `&` or `nohup`.
 2. **Wait before testing.** After starting, `sonar wait <port> --timeout 60s`
@@ -57,6 +81,8 @@ export SONAR_SESSION=claude-code:$CLAUDE_SESSION_ID
 
 | Goal | Command |
 |---|---|
+| Start the project's sonar.yaml | `sonar up` |
+| Stop it again | `sonar down` |
 | Start a server | `sonar start -- npm run dev` |
 | Start it in a group | `sonar start -g web -- npm run dev` |
 | Wait for it | `sonar wait 3000 --timeout 60s` |
@@ -80,3 +106,5 @@ export SONAR_SESSION=claude-code:$CLAUDE_SESSION_ID
   then `sonar kill 3000`.
 - Hard-coding port 3000 in a worktree while three other agents want it. Use
   `sonar claim`.
+- Following the README's `docker compose up` / `pnpm dev` steps by hand in a
+  project that has a `sonar.yaml`. Use `sonar up`, then the URLs it prints.

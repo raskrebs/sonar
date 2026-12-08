@@ -3,6 +3,8 @@ package initagent
 import (
 	"strings"
 	"testing"
+
+	"github.com/raskrebs/sonar/internal/install"
 )
 
 func TestPromptCarriesWhatSonarKnows(t *testing.T) {
@@ -14,6 +16,8 @@ func TestPromptCarriesWhatSonarKnows(t *testing.T) {
 		Draft:      "name: shop\nservices: []\n",
 		Sonar:      "/opt/homebrew/bin/sonar",
 		HasSkill:   true,
+		Name:       "shop",
+		Reference:  install.SkillReference(),
 	})
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
@@ -26,8 +30,11 @@ func TestPromptCarriesWhatSonarKnows(t *testing.T) {
 		"${api.url}",
 		"port: auto",
 		"`sonar` skill is installed",
-		"/opt/homebrew/bin/sonar groups",
+		"Name the project `shop`",
+		"/opt/homebrew/bin/sonar --no-daemon groups",
 		"/opt/homebrew/bin/sonar doctor",
+		"/opt/homebrew/bin/sonar env",
+		"cannot express yet",
 		"Do not start, stop or kill anything",
 	} {
 		if !strings.Contains(got, want) {

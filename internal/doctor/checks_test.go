@@ -443,8 +443,20 @@ func TestSkillsInstalled(t *testing.T) {
 
 	t.Run("the bundled skill is installed", func(t *testing.T) {
 		env := fakeEnv(t)
-		write(t, install.SkillPath(install.ScopeUser, env.Home, ""), install.SkillContent())
+		if _, err := install.InstallSkill(install.SkillPath(install.ScopeUser, env.Home, ""), false); err != nil {
+			t.Fatal(err)
+		}
 		wantStatus(t, run(t, env, checkSkillsInstalled), StatusOK)
+	})
+
+	t.Run("a skill without its sonar.yaml guide is out of date", func(t *testing.T) {
+		env := fakeEnv(t)
+		write(t, install.SkillPath(install.ScopeUser, env.Home, ""), install.SkillContent())
+		got := run(t, env, checkSkillsInstalled)
+		wantStatus(t, got, StatusWarn)
+		if !got.Fixable {
+			t.Error("reinstalling the skill is a safe fix")
+		}
 	})
 
 	t.Run("a foreign skill is not overwritten silently", func(t *testing.T) {

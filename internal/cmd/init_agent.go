@@ -11,6 +11,7 @@ import (
 	"github.com/raskrebs/sonar/internal/display"
 	"github.com/raskrebs/sonar/internal/groups"
 	"github.com/raskrebs/sonar/internal/initagent"
+	"github.com/raskrebs/sonar/internal/install"
 	"github.com/raskrebs/sonar/internal/ports"
 	"github.com/spf13/cobra"
 )
@@ -35,6 +36,8 @@ func runInitAgent(cmd *cobra.Command, root string, cfg *groups.Config, live []po
 		Draft:      withoutHeader(string(draft)),
 		Sonar:      sonarBinary(),
 		HasSkill:   skillInstalled(root),
+		Name:       cfg.Name,
+		Reference:  strings.TrimSpace(install.SkillReference()),
 	})
 	if err != nil {
 		return err
