@@ -63,7 +63,7 @@ func updateRun(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("Downloading sonar %s for %s...\n", release.TagName, display.Dim(fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH)))
 
-	if err := selfupdate.DownloadAndReplace(assetURL, sum); err != nil {
+	if err := selfupdate.DownloadAndReplace(cmd.Context(), assetURL, sum); err != nil {
 		return fmt.Errorf("update failed: %w", err)
 	}
 

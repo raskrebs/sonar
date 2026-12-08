@@ -124,7 +124,7 @@ func FindAssetURL(release *githubRelease) (string, error) {
 // DownloadAndReplace downloads the release archive, checks it against the
 // sha256 the release publishes for it, and replaces the current binary. An
 // archive that does not match is refused before anything is replaced.
-func DownloadAndReplace(downloadURL, sha256Hex string) error {
+func DownloadAndReplace(ctx context.Context, downloadURL, sha256Hex string) error {
 	execPath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("cannot determine binary path: %w", err)
@@ -135,7 +135,7 @@ func DownloadAndReplace(downloadURL, sha256Hex string) error {
 		return err
 	}
 
-	tmpPath, err := download(downloadURL, sha256Hex)
+	tmpPath, err := download(ctx, downloadURL, sha256Hex)
 	if err != nil {
 		return err
 	}
@@ -157,12 +157,16 @@ func DownloadAndReplace(downloadURL, sha256Hex string) error {
 }
 
 // download saves the archive at url to a temp file and returns its path, once
-// its sha256 is the one wanted.
-func download(url, sha256Hex string) (string, error) {
+// its sha256 is the one wanted. On any error the temp file is gone.
+func download(ctx context.Context, url, sha256Hex string) (path string, err error) {
 	if sha256Hex == "" {
 		return "", errors.New("no sha256 to check the download against")
 	}
-	resp, err := http.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("download failed: %w", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download failed: %w", err)
 	}
@@ -172,7 +176,6 @@ func download(url, sha256Hex string) (string, error) {
 		return "", fmt.Errorf("download failed: HTTP %s", resp.Status)
 	}
 
-	// Write to a temp file first
 	ext := ".tar.gz"
 	if runtime.GOOS == "windows" {
 		ext = ".zip"
@@ -182,16 +185,18 @@ func download(url, sha256Hex string) (string, error) {
 		return "", fmt.Errorf("cannot create temp file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
+	defer func() {
+		if err != nil {
+			os.Remove(tmpPath)
+		}
+	}()
 
 	hash := sha256.New()
 	_, err = io.Copy(io.MultiWriter(tmpFile, hash), resp.Body)
-	tmpFile.Close()
-	if err != nil {
-		os.Remove(tmpPath)
+	if err = errors.Join(err, tmpFile.Close()); err != nil {
 		return "", fmt.Errorf("download failed: %w", err)
 	}
 	if got := hex.EncodeToString(hash.Sum(nil)); !strings.EqualFold(got, sha256Hex) {
-		os.Remove(tmpPath)
 		return "", fmt.Errorf("the download's sha256 is %s, but the release publishes %s; nothing was replaced", got, sha256Hex)
 	}
 	return tmpPath, nil
