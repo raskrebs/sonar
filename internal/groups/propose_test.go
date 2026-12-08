@@ -76,8 +76,10 @@ func TestProposeNamesWorktreesAndDedupes(t *testing.T) {
 		{Port: 3002, PID: 3, Process: "!!!", Cwd: f.worktree},
 	}
 	cfg := Propose(f.worktree, pp, nil)
-	if cfg.Name != "sonar@feature-x" {
-		t.Errorf("name = %q, want the qualified worktree name", cfg.Name)
+	// The file is committed and shared by every checkout, so it carries the
+	// repository's name; the resolver adds @feature-x at run time.
+	if cfg.Name != "sonar" {
+		t.Errorf("name = %q, want the main checkout's name", cfg.Name)
 	}
 	names := []string{cfg.Services[0].Name, cfg.Services[1].Name, cfg.Services[2].Name}
 	if names[0] != "node" || names[1] != "node-2" || names[2] != "service-3002" {

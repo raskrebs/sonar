@@ -419,7 +419,7 @@ sonar init --service api:8000:/healthz --service web:5173
 sonar groups
 sonar groups --json
 
-group=$(basename "$PWD")           # sonar init names the group after the directory
+group=$(basename "$PWD")           # sonar init names the group after the repository
 sonar groups add "$group" worker --port 9000 --cmd 'uv run worker' --depends-on api
 sonar groups rename "$group" worker jobs
 sonar groups remove "$group" jobs

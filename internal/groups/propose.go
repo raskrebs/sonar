@@ -28,9 +28,8 @@ func Propose(root string, pp []ports.ListeningPort, index *Index) *Config {
 	if index == nil {
 		index = NewIndex()
 	}
-	_, worktree, _ := Find(root)
 	cfg := &Config{
-		Name: GroupName(root, worktree),
+		Name: FileName(root),
 		Dir:  root,
 		Path: filepath.Join(root, ConfigName),
 	}
@@ -59,6 +58,19 @@ func Propose(root string, pp []ports.ListeningPort, index *Index) *Config {
 		cfg.Services = append(cfg.Services, proposeService(p, root, index, used))
 	}
 	return cfg
+}
+
+// FileName is the name a committed sonar.yaml should carry for the checkout at
+// root: the repository's name, which is the main checkout's directory. A
+// linked worktree gets the same name as the main checkout — the resolver adds
+// `@<worktree>` to it at run time — so the file reads the same in every
+// checkout and they all group under one project.
+func FileName(root string) string {
+	if co, ok := Locate(root); ok && co.Main != "" {
+		return filepath.Base(co.Main)
+	}
+	_, worktree, _ := Find(root)
+	return GroupName(root, worktree)
 }
 
 // serviceKey collapses the several bind addresses of one listener (IPv4 and

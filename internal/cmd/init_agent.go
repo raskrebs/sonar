@@ -41,6 +41,15 @@ func runInitAgent(cmd *cobra.Command, root string, cfg *groups.Config, live []po
 	}
 
 	agent, resolveErr := initagent.Resolve(name, nil)
+	// Without a terminal nothing is started, so which of several installed
+	// agents would have been is no question: the prompt is the answer, and
+	// the desktop app reads it this way.
+	var ambiguous *initagent.AmbiguousError
+	if errors.As(resolveErr, &ambiguous) && !interactiveTerminal() {
+		fmt.Fprintln(os.Stderr, "not a terminal; printing the prompt")
+		fmt.Println(prompt)
+		return nil
+	}
 	// A choice the user has to make — which of several agents, or a name that
 	// is not one sonar knows — is an error, not a wall of prompt.
 	if resolveErr != nil && !errors.Is(resolveErr, initagent.ErrNoAgent) {
