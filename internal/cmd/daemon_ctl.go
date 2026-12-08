@@ -141,10 +141,10 @@ func daemonStatusRun(cmd *cobra.Command, _ []string) error {
 	fmt.Printf("version       %s (protocol %s)\n", hello.DaemonVersion, hello.ProtocolVersion)
 	fmt.Printf("uptime        %s\n", status.Uptime)
 	fmt.Printf("subscribers   %d\n", status.Subscribers)
-	fmt.Printf("scan interval %s\n", msDuration(int64(status.ScanIntervalMs)))
-	fmt.Printf("scan base     %s\n", msDuration(int64(status.ScanBaseIntervalMs)))
-	fmt.Printf("stats tick    %s\n", msDuration(int64(status.StatsIntervalMs)))
-	fmt.Printf("claim ttl     %s\n", msDuration(int64(status.ClaimTTLMs)))
+	fmt.Printf("scan interval %s\n", msDuration(status.ScanIntervalMs))
+	fmt.Printf("scan base     %s\n", msDuration(status.ScanBaseIntervalMs))
+	fmt.Printf("stats tick    %s\n", msDuration(status.StatsIntervalMs))
+	fmt.Printf("claim ttl     %s\n", msDuration(status.ClaimTTLMs))
 	fmt.Printf("scans         %d\n", status.Scans)
 	if status.LastScanAt != "" {
 		fmt.Printf("last scan     %s\n", status.LastScanAt)
@@ -279,8 +279,9 @@ func followFile(ctx context.Context, f *os.File) error {
 }
 
 // msDuration renders a millisecond count the way the config file spells it:
-// 2s, 250ms, 12.5s, 24h, 1h30m.
-func msDuration(ms int64) string {
+// 2s, 250ms, 12.5s, 24h, 1h30m. Unlike humanDuration, which rounds to the
+// minute for a person, it is exact, so the value can be pasted back.
+func msDuration(ms int) string {
 	s := (time.Duration(ms) * time.Millisecond).String()
 	if strings.HasSuffix(s, "m0s") {
 		s = strings.TrimSuffix(s, "0s")
