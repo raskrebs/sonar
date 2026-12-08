@@ -27,6 +27,18 @@ func TestUnknownKeysNamesTyposWithAGuess(t *testing.T) {
 	}
 }
 
+// TestUnknownKeysLeavesYAMLsOwnKeysAlone: a merge key is expanded by the
+// decoder and an `x-` key holds the anchor it merges, so neither is a typo.
+func TestUnknownKeysLeavesYAMLsOwnKeysAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ConfigName)
+	if err := os.WriteFile(path, []byte("x-base: &base\n  cwd: api\nname: x\nservices:\n  - name: api\n    <<: *base\n    cmd: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := UnknownKeys(path); len(got) != 0 {
+		t.Errorf("UnknownKeys = %+v, want none", got)
+	}
+}
+
 // TestKnownKeysMatchTheStructs: a key added to Config or Service is a key
 // UnknownKeys must not report.
 func TestKnownKeysMatchTheStructs(t *testing.T) {

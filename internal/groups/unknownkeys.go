@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -14,10 +15,37 @@ var (
 	knownServiceKeys = []string{"name", "cmd", "cwd", "port", "health", "description", "icon", "color", "depends_on", "env"}
 )
 
+// UnknownKey is one key sonar does not read, where it is, and the key it is
+// closest to.
+type UnknownKey struct {
+	Key     string
+	Line    int
+	Service string // empty for a top-level key
+	Guess   string // empty when no known key is close
+}
+
+// String is the line `sonar doctor` prints for the key.
+func (u UnknownKey) String() string {
+	msg := fmt.Sprintf("%q on line %d", u.Key, u.Line)
+	if u.Service != "" {
+		msg += " (service " + u.Service + ")"
+	}
+	msg += " is not a key sonar reads"
+	if u.Guess != "" {
+		msg += fmt.Sprintf("; did you mean %q?", u.Guess)
+	}
+	return msg
+}
+
 // UnknownKeys lists the keys in the config at path that sonar does not read.
 // Loading ignores them, so a file stays readable by an older sonar; that is
 // also why `prot: 3000` loads without a word and leaves the service with no
 // port. `sonar doctor` reports them, with the key that was probably meant.
+// A file that cannot be read or parsed has none: doctor reports that first.
+//
+// Two kinds of key are YAML's own, not sonar's, and are left alone: a merge
+// key (`<<: *base`), which the decoder expands, and a top-level `x-` key, the
+// compose convention for holding an anchor that services merge in.
 func UnknownKeys(path string) []UnknownKey {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -34,6 +62,9 @@ func UnknownKeys(path string) []UnknownKey {
 	var out []UnknownKey
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, value := root.Content[i], root.Content[i+1]
+		if isYAMLKey(key) || strings.HasPrefix(key.Value, "x-") {
+			continue
+		}
 		if !slices.Contains(knownConfigKeys, key.Value) {
 			out = append(out, unknownKey(key, "", knownConfigKeys))
 			continue
@@ -49,10 +80,11 @@ func UnknownKeys(path string) []UnknownKey {
 			for j := 0; j+1 < len(svc.Content); j += 2 {
 				if svc.Content[j].Value == "name" {
 					name = svc.Content[j+1].Value
+					break
 				}
 			}
 			for j := 0; j+1 < len(svc.Content); j += 2 {
-				if k := svc.Content[j]; !slices.Contains(knownServiceKeys, k.Value) {
+				if k := svc.Content[j]; !isYAMLKey(k) && !slices.Contains(knownServiceKeys, k.Value) {
 					out = append(out, unknownKey(k, name, knownServiceKeys))
 				}
 			}
@@ -61,25 +93,8 @@ func UnknownKeys(path string) []UnknownKey {
 	return out
 }
 
-// UnknownKey is one key sonar does not read, where it is, and the key it is
-// closest to.
-type UnknownKey struct {
-	Key     string
-	Line    int
-	Service string // empty for a top-level key
-	Guess   string // empty when no known key is close
-}
-
-func (u UnknownKey) String() string {
-	msg := fmt.Sprintf("%q on line %d", u.Key, u.Line)
-	if u.Service != "" {
-		msg += " (service " + u.Service + ")"
-	}
-	msg += " is not a key sonar reads"
-	if u.Guess != "" {
-		msg += fmt.Sprintf("; did you mean %q?", u.Guess)
-	}
-	return msg
+func isYAMLKey(key *yaml.Node) bool {
+	return key.Tag == "!!merge" || key.Value == "<<"
 }
 
 func unknownKey(key *yaml.Node, service string, known []string) UnknownKey {
