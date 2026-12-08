@@ -36,4 +36,8 @@ func TestClaimExpiryReadsLikeATime(t *testing.T) {
 	if got := expiresIn(at); got != "in 1h30m" {
 		t.Errorf("expiresIn = %q, want %q", got, "in 1h30m")
 	}
+	at = time.Now().Add(20 * time.Second).Format(time.RFC3339)
+	if got := expiresIn(at); got != "in under a minute" {
+		t.Errorf("expiresIn = %q, want %q", got, "in under a minute")
+	}
 }

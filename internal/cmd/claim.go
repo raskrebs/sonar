@@ -204,6 +204,9 @@ func expiresIn(at string) string {
 	if d <= 0 {
 		return "expired"
 	}
+	if d < 30*time.Second {
+		return "in under a minute"
+	}
 	return "in " + humanDuration(d.Round(time.Minute))
 }
 
