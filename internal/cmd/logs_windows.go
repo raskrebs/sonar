@@ -17,7 +17,7 @@ func execDockerLogs(container string) error {
 		return fmt.Errorf("docker not found in PATH")
 	}
 
-	args := dockerLogsArgs(container)
+	args := dockerLogsArgs(container, logsLinesFlag, logsFollow)
 
 	cmd := exec.Command(dockerPath, args...)
 	cmd.Stdin = os.Stdin
