@@ -92,20 +92,31 @@ func completePort(cmd *cobra.Command, args []string, toComplete string) ([]strin
 // completePortOrService completes a `<port|service>` argument: the listening
 // ports, then the services of the nearest sonar.yaml that have a port.
 func completePortOrService(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	completions, directive := completePort(cmd, args, toComplete)
-	if len(args) > 0 || directive == cobra.ShellCompDirectiveError {
-		return completions, directive
+	return completeWithServices(cmd, args, toComplete, false)
+}
+
+// completePortOrAnyService is completePortOrService for `sonar logs`, which
+// also follows a service with no port, like a worker.
+func completePortOrAnyService(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	return completeWithServices(cmd, args, toComplete, true)
+}
+
+func completeWithServices(cmd *cobra.Command, args []string, toComplete string, portless bool) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	// A failed port scan still leaves the service names worth offering.
+	completions, _ := completePort(cmd, args, toComplete)
 	if wd, err := os.Getwd(); err == nil {
 		index := groups.NewIndex()
 		index.Observe(wd)
 		if cfg := index.NearestFor(wd); cfg != nil {
 			for _, s := range cfg.Services {
-				if s.Port > 0 || s.PortAuto {
+				if portless || s.Port > 0 || s.PortAuto {
 					completions = append(completions, s.Name+"\tservice in "+cfg.Name)
 				}
 			}
 		}
 	}
-	return completions, directive
+	return completions, cobra.ShellCompDirectiveNoFileComp
 }

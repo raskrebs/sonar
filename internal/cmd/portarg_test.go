@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/raskrebs/sonar/internal/daemon/rpc"
 	"github.com/raskrebs/sonar/internal/groups"
 )
 
@@ -61,7 +62,7 @@ func TestResolvePortByServiceName(t *testing.T) {
 		t.Errorf("3000 = %d, %v; a number is a port", p, err)
 	}
 	for arg, want := range map[string]string{
-		"web":    "not running",
+		"web":    "--no-daemon leaves out",
 		"worker": "declares no port",
 		"nope":   `no service "nope"`,
 	} {
@@ -93,6 +94,10 @@ func TestServiceNamesComplete(t *testing.T) {
 	if strings.Contains(joined, "worker\t") {
 		t.Errorf("completions offer worker, which has no port:\n%s", joined)
 	}
+	got, _ = completePortOrAnyService(logsCmd, nil, "")
+	if !strings.Contains(strings.Join(got, "\n"), "worker\t") {
+		t.Errorf("sonar logs completions lack worker, which it follows:\n%s", strings.Join(got, "\n"))
+	}
 }
 
 // TestLogsTakesAPortlessService: a worker has no port, but its output is in
@@ -109,13 +114,82 @@ func TestLogsTakesAPortlessService(t *testing.T) {
 	chdir(t, dir)
 	ctx := context.Background()
 
-	_, ok, err := portlessServiceLog(ctx, "worker")
-	if !ok || err == nil || !strings.Contains(err.Error(), "worker is not running") {
-		t.Errorf("worker: ok = %v, err = %v; want it taken, and not running", ok, err)
+	noDaemonReachable(t)
+	run, err := portlessServiceLog(ctx, "worker")
+	if run != nil || err == nil || !strings.Contains(err.Error(), "daemon, which is not running") {
+		t.Errorf("worker: run = %v, err = %v; want it taken, and the daemon not running", run, err)
 	}
 	for _, arg := range []string{"web", "3000", "nope"} {
-		if _, ok, err := portlessServiceLog(ctx, arg); ok || err != nil {
-			t.Errorf("%s: ok = %v, err = %v; want it left to the port path", arg, ok, err)
+		if run, err := portlessServiceLog(ctx, arg); run != nil || err != nil {
+			t.Errorf("%s: run = %v, err = %v; want it left to the port path", arg, run, err)
 		}
+	}
+}
+
+// TestResolvingAnAutoPortClaimsNothing: looking up where `web` runs is a
+// question, so it must not claim ports for web or its siblings the way
+// starting them would.
+func TestResolvingAnAutoPortClaimsNothing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, groups.ConfigName), []byte(
+		"name: demo\nservices:\n"+
+			"  - name: web\n    cmd: npm run dev\n    port: auto\n"+
+			"  - name: api\n    cmd: npm run api\n    port: auto\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, dir)
+	resetRouting(t)
+	startTestDaemon(t, nil)
+	ctx := context.Background()
+
+	if _, err := resolvePort(ctx, "web", false); err == nil || !strings.Contains(err.Error(), "web is not running") {
+		t.Errorf("err = %v, want web is not running", err)
+	}
+	c, err := dialDaemon(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var out rpc.ClaimsListResult
+	if err := c.Call(ctx, "claims.list", rpc.Empty{}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Claims) != 0 {
+		t.Errorf("resolving web left claims behind: %+v", out.Claims)
+	}
+}
+
+// TestNoDaemonSaysWhyAnAutoPortIsUnknown: with the daemon down, sonar cannot
+// know web's port, and saying "not running" would send you to start a
+// second copy of something that may be running fine.
+func TestNoDaemonSaysWhyAnAutoPortIsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, groups.ConfigName), []byte(
+		"name: demo\nservices:\n  - name: web\n    cmd: npm run dev\n    port: auto\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, dir)
+	resetRouting(t)
+	noDaemonReachable(t)
+	_, err := resolvePort(context.Background(), "web", false)
+	if err == nil || !strings.Contains(err.Error(), "daemon, which is not running") {
+		t.Errorf("err = %v, want the daemon named as the reason", err)
+	}
+}
+
+// TestServiceNameWithABrokenConfigSaysWhy: a sonar.yaml that does not load
+// is reported, not passed off as no sonar.yaml at all.
+func TestServiceNameWithABrokenConfigSaysWhy(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, groups.ConfigName), []byte(
+		"name: demo\nservices:\n"+
+			"  - name: web\n    cmd: a\n    port: 3000\n"+
+			"  - name: web\n    cmd: b\n    port: 3001\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, dir)
+	_, err := resolvePort(context.Background(), "web", false)
+	if err == nil || !strings.Contains(err.Error(), "cannot be used") {
+		t.Errorf("err = %v, want the config's own error", err)
 	}
 }

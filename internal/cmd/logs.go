@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/raskrebs/sonar/internal/daemon/client"
@@ -24,29 +25,30 @@ var logsCmd = &cobra.Command{
 	Use:               "logs <port|service>",
 	Short:             "Attach to a process and view its log output",
 	Args:              cobra.ExactArgs(1),
-	ValidArgsFunction: completePortOrService,
+	ValidArgsFunction: completePortOrAnyService,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if !onRemoteHost() {
-			run, ok, err := portlessServiceLog(cmd.Context(), args[0])
+		remote := onRemoteHost()
+		if !remote {
+			run, err := portlessServiceLog(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
-			if ok {
+			if run != nil {
 				fmt.Printf("%s %s (PID %s)\n\n",
 					display.Dim("Attaching to"),
 					display.Bold(run.Name),
-					display.Cyan(fmt.Sprintf("%d", run.PID)))
+					display.Cyan(strconv.Itoa(run.PID)))
 				return tailLogSources([]ports.LogSource{{Path: run.LogPath}})
 			}
 		}
-		port, err := resolvePort(cmd.Context(), args[0], onRemoteHost())
+		port, err := resolvePort(cmd.Context(), args[0], remote)
 		if err != nil {
 			return err
 		}
 
 		bindIP, _ := cmd.Flags().GetString("ip")
 
-		if onRemoteHost() {
+		if remote {
 			// Another machine's output only reaches this terminal through the
 			// daemon that holds the bridge; there is no direct path to fall
 			// back to.
