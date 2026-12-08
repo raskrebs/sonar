@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"os/exec"
-	"strconv"
 
 	"github.com/raskrebs/sonar/internal/docker"
 	"github.com/raskrebs/sonar/internal/ports"
@@ -13,30 +12,31 @@ import (
 var attachShell string
 
 var attachCmd = &cobra.Command{
-	Use:   "attach <port>",
+	Use:   "attach <port|service>",
 	Short: "Attach to a running service on a port",
 	Long: `Attach to a running service on a port.
 
 For Docker containers, opens an interactive shell inside the container.
 For other services, opens a raw TCP connection to the port.`,
 	Args:              cobra.ExactArgs(1),
-	ValidArgsFunction: completePort,
+	ValidArgsFunction: completePortOrService,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port, err := strconv.Atoi(args[0])
-		if err != nil {
-			return fmt.Errorf("invalid port: %s", args[0])
-		}
-
-		bindIP, _ := cmd.Flags().GetString("ip")
-
 		// Attaching is a terminal on this machine talking to a process on this
 		// machine: a docker exec, or a raw TCP connection to the port. Neither
 		// travels over the bridge, and pretending otherwise would open a shell
-		// into the wrong container.
+		// into the wrong container. A service name is the host's to resolve,
+		// so the hint passes it on as given.
 		if onRemoteHost() {
-			return fmt.Errorf("attach cannot run on a remote host: it puts this terminal in front of a local process\nhint: ssh to the host and run `sonar attach %d` there",
-				port)
+			return fmt.Errorf("attach cannot run on a remote host: it puts this terminal in front of a local process\nhint: ssh to the host and run `sonar attach %s` there",
+				args[0])
 		}
+
+		port, err := resolvePort(cmd.Context(), args[0], false)
+		if err != nil {
+			return err
+		}
+
+		bindIP, _ := cmd.Flags().GetString("ip")
 
 		lp, err := ports.FindByPort(port, bindIP)
 		if err != nil {

@@ -39,9 +39,11 @@ func fakeEnv(t *testing.T) *Env {
 		},
 		Docker: func(context.Context) (string, error) { return "", errors.New("no docker in tests") },
 		// Only what a test put under its own temp directories exists: a Sonar.app
-		// in this machine's /Applications is not part of any case here.
+		// in this machine's /Applications is not part of any case here. Those
+		// directories share home's parent, which is under GOTMPDIR rather than
+		// os.TempDir() when GOTMPDIR is set (issue #93).
 		Exists: func(path string) bool {
-			return strings.HasPrefix(path, os.TempDir()) && exists(path)
+			return (strings.HasPrefix(path, os.TempDir()) || strings.HasPrefix(path, filepath.Dir(home))) && exists(path)
 		},
 	}
 }

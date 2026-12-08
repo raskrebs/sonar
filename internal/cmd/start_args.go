@@ -37,7 +37,7 @@ func classifyStart(cwd string, args []string, dash int) (*projectRequest, error)
 	}
 
 	if len(args) == 0 {
-		cfg, err := nearestConfig(cwd)
+		cfg, err := nearestConfig(cwd, startHint)
 		if err != nil {
 			return nil, err
 		}
@@ -45,7 +45,7 @@ func classifyStart(cwd string, args []string, dash int) (*projectRequest, error)
 	}
 
 	if dir, ok := projectDirArg(cwd, args[0]); ok {
-		cfg, err := nearestConfig(dir)
+		cfg, err := nearestConfig(dir, startHint)
 		if err != nil {
 			return nil, err
 		}
@@ -57,7 +57,7 @@ func classifyStart(cwd string, args []string, dash int) (*projectRequest, error)
 		return &projectRequest{cfg: cfg, services: args[1:]}, nil
 	}
 
-	cfg, err := nearestConfig(cwd)
+	cfg, err := nearestConfig(cwd, startHint)
 	if err != nil {
 		return nil, nil
 	}
@@ -101,9 +101,13 @@ func projectDirArg(cwd, arg string) (string, bool) {
 	return "", false
 }
 
+// startHint is what `sonar start` suggests when there is no sonar.yaml.
+const startHint = "`sonar init` writes one, or start a single command: `sonar start -- <command>`"
+
 // nearestConfig is the sonar.yaml at or above dir, confined to dir's own
-// checkout when that is a linked worktree.
-func nearestConfig(dir string) (*groups.Config, error) {
+// checkout when that is a linked worktree. hint is the way forward the
+// calling command offers when there is no file.
+func nearestConfig(dir, hint string) (*groups.Config, error) {
 	index := groups.NewIndex()
 	index.Observe(dir)
 	if cfg := index.NearestFor(dir); cfg != nil {
@@ -112,8 +116,8 @@ func nearestConfig(dir string) (*groups.Config, error) {
 	if bad := index.Invalid(); len(bad) > 0 {
 		return nil, fmt.Errorf("%s cannot be used: %w", groups.ConfigName, bad[0].Err)
 	}
-	return nil, fmt.Errorf("no %s at or above %s\nhint: `sonar init` writes one, or start a single command: `sonar start -- <command>`",
-		groups.ConfigName, shortPath(dir))
+	return nil, fmt.Errorf("no %s at or above %s\nhint: %s",
+		groups.ConfigName, shortPath(dir), hint)
 }
 
 func unknownService(cfg *groups.Config, name string) error {

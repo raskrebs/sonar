@@ -2,7 +2,10 @@ package selfupdate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -118,8 +121,10 @@ func FindAssetURL(release *githubRelease) (string, error) {
 	return "", fmt.Errorf("no binary found for %s in release %s", platform, release.TagName)
 }
 
-// DownloadAndReplace downloads the tarball and replaces the current binary.
-func DownloadAndReplace(downloadURL string) error {
+// DownloadAndReplace downloads the release archive, checks it against the
+// sha256 the release publishes for it, and replaces the current binary. An
+// archive that does not match is refused before anything is replaced.
+func DownloadAndReplace(ctx context.Context, downloadURL, sha256Hex string) error {
 	execPath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("cannot determine binary path: %w", err)
@@ -130,34 +135,11 @@ func DownloadAndReplace(downloadURL string) error {
 		return err
 	}
 
-	// Download the tarball
-	resp, err := http.Get(downloadURL)
+	tmpPath, err := download(ctx, downloadURL, sha256Hex)
 	if err != nil {
-		return fmt.Errorf("download failed: %w", err)
+		return err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download failed: HTTP %s", resp.Status)
-	}
-
-	// Write to a temp file first
-	ext := ".tar.gz"
-	if runtime.GOOS == "windows" {
-		ext = ".zip"
-	}
-	tmpFile, err := os.CreateTemp("", "sonar-update-*"+ext)
-	if err != nil {
-		return fmt.Errorf("cannot create temp file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
 	defer os.Remove(tmpPath)
-
-	if _, err := io.Copy(tmpFile, resp.Body); err != nil {
-		tmpFile.Close()
-		return fmt.Errorf("download failed: %w", err)
-	}
-	tmpFile.Close()
 
 	// Extract the binary from the tarball
 	binary, err := extractBinary(tmpPath)
@@ -172,6 +154,52 @@ func DownloadAndReplace(downloadURL string) error {
 	}
 
 	return nil
+}
+
+// download saves the archive at url to a temp file and returns its path, once
+// its sha256 is the one wanted. On any error the temp file is gone.
+func download(ctx context.Context, url, sha256Hex string) (path string, err error) {
+	if sha256Hex == "" {
+		return "", errors.New("no sha256 to check the download against")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("download failed: %w", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("download failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download failed: HTTP %s", resp.Status)
+	}
+
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".zip"
+	}
+	tmpFile, err := os.CreateTemp("", "sonar-update-*"+ext)
+	if err != nil {
+		return "", fmt.Errorf("cannot create temp file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer func() {
+		if err != nil {
+			os.Remove(tmpPath)
+		}
+	}()
+
+	hash := sha256.New()
+	_, err = io.Copy(io.MultiWriter(tmpFile, hash), resp.Body)
+	if err = errors.Join(err, tmpFile.Close()); err != nil {
+		return "", fmt.Errorf("download failed: %w", err)
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); !strings.EqualFold(got, sha256Hex) {
+		return "", fmt.Errorf("the download's sha256 is %s, but the release publishes %s; nothing was replaced", got, sha256Hex)
+	}
+	return tmpPath, nil
 }
 
 // checkWritable reports whether the update can replace the binary at path.

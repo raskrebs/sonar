@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"strconv"
 	"time"
 
 	"github.com/raskrebs/sonar/internal/daemon/client"
@@ -52,11 +51,19 @@ Examples:
 		// Parse port numbers
 		portList := make([]int, 0, len(args))
 		for _, arg := range args {
-			p, err := strconv.Atoi(arg)
-			if err != nil || p < 1 || p > 65535 {
-				return fmt.Errorf("invalid port: %s", arg)
+			p, err := parsePort(arg)
+			if err != nil {
+				return err
 			}
 			portList = append(portList, p)
+		}
+		// The daemon takes both in whole milliseconds, so less than one would
+		// reach it as 0.
+		if waitTimeoutFlag < time.Millisecond {
+			return fmt.Errorf("--timeout must be at least 1ms, got %s", waitTimeoutFlag)
+		}
+		if waitIntervalFlag < time.Millisecond {
+			return fmt.Errorf("--interval must be at least 1ms, got %s", waitIntervalFlag)
 		}
 
 		// Set up interrupt handling

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,17 @@ func init() {
 }
 
 func listRun(cmd *cobra.Command, args []string) error {
+	// A misspelt column or sort is refused before the scan, rather than
+	// printed as an empty column or quietly sorted by port.
+	if cmd.Flags().Changed("columns") {
+		if err := ValidateColumns(parseColumns(columnsFlag)); err != nil {
+			return err
+		}
+	}
+	if cmd.Flags().Changed("sort") && !slices.Contains(sortKeys, sortFlag) {
+		return fmt.Errorf("unknown sort %q (available: %s)", sortFlag, strings.Join(sortKeys, ", "))
+	}
+
 	// Resolve row-affecting settings (config fills in where no flag was passed).
 	cfg := loadedConfig
 	showApps := effectiveBool(cmd.Flags().Changed("all"), allFlag, cfg.List.All)
@@ -233,6 +245,9 @@ func filterByIPVersion(pp []ports.ListeningPort, ver string) []ports.ListeningPo
 	}
 	return out
 }
+
+// sortKeys is what --sort takes.
+var sortKeys = []string{"port", "pid", "name", "type"}
 
 // ValidateColumns checks that all column names are valid.
 func ValidateColumns(cols []string) error {

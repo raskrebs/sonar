@@ -83,6 +83,40 @@ else
     wget -qO "$TMP_DIR/sonar.tar.gz" "$DOWNLOAD_URL"
 fi
 
+# Check the archive against the sha256 the release publishes, as `sonar update`
+# and `sonar remote install` do. A release from before checksums were
+# published is installed with a note.
+ASSET="$(basename "$DOWNLOAD_URL")"
+# grep finds nothing for an older release; `|| true` keeps pipefail from ending
+# the script there instead of reaching the note below.
+CHECKSUMS_URL="$(echo "$RELEASE_JSON" | { grep -o '"browser_download_url": *"[^"]*/sonar_checksums.txt"' || true; } | head -1 | cut -d'"' -f4)"
+if [ -z "$CHECKSUMS_URL" ]; then
+    dim "release ${TAG} publishes no checksums; the download is not verified"
+else
+    if command -v curl &>/dev/null; then
+        curl -sfL "$CHECKSUMS_URL" -o "$TMP_DIR/checksums.txt" || error "Failed to download $CHECKSUMS_URL"
+    else
+        wget -qO "$TMP_DIR/checksums.txt" "$CHECKSUMS_URL" || error "Failed to download $CHECKSUMS_URL"
+    fi
+    WANT="$(awk -v n="$ASSET" '$2 == n || $2 == "*" n { print $1; exit }' "$TMP_DIR/checksums.txt")"
+    if command -v sha256sum &>/dev/null; then
+        GOT="$(sha256sum "$TMP_DIR/sonar.tar.gz" | cut -d' ' -f1)"
+    elif command -v shasum &>/dev/null; then
+        GOT="$(shasum -a 256 "$TMP_DIR/sonar.tar.gz" | cut -d' ' -f1)"
+    else
+        GOT=""
+    fi
+    if [ -z "$WANT" ]; then
+        error "sonar_checksums.txt does not list ${ASSET}"
+    elif [ -z "$GOT" ]; then
+        dim "no sha256sum or shasum here; the download is not verified"
+    elif [ "$GOT" != "$WANT" ]; then
+        error "${ASSET} has sha256 ${GOT}, but the release publishes ${WANT}"
+    else
+        success "Verified sha256 of ${ASSET}"
+    fi
+fi
+
 tar xzf "$TMP_DIR/sonar.tar.gz" -C "$TMP_DIR"
 
 # Install
@@ -128,26 +162,38 @@ add_to_path() {
 if echo "$PATH" | tr ':' '\n' | grep -qx "$INSTALL_DIR"; then
     dim "sonar is already in PATH"
 else
-    modified=false
+    modified=""
     current_shell="$(basename "${SHELL:-bash}")"
 
     case "$current_shell" in
         zsh)
-            add_to_path "$HOME/.zshrc" "~/.zshrc" && modified=true
+            # A fresh macOS account has no .zshrc; zsh reads it once it exists,
+            # from ZDOTDIR when that is set.
+            zshrc="${ZDOTDIR:-$HOME}/.zshrc"
+            zshrc_label="${zshrc/#$HOME/~}"
+            touch "$zshrc"
+            add_to_path "$zshrc" "$zshrc_label" && modified="$zshrc_label"
             ;;
         bash)
             if [ -f "$HOME/.bashrc" ]; then
-                add_to_path "$HOME/.bashrc" "~/.bashrc" && modified=true
+                add_to_path "$HOME/.bashrc" "~/.bashrc" && modified="~/.bashrc"
             elif [ -f "$HOME/.bash_profile" ]; then
-                add_to_path "$HOME/.bash_profile" "~/.bash_profile" && modified=true
+                add_to_path "$HOME/.bash_profile" "~/.bash_profile" && modified="~/.bash_profile"
             fi
             ;;
     esac
 
-    if [ "$modified" = true ]; then
-        echo ""
+    echo ""
+    if [ -n "$modified" ]; then
         info "Restart your terminal or run:"
-        dim "  source ~/.${current_shell}rc"
+        dim "  source $modified"
+    else
+        info "$INSTALL_DIR is not in your PATH. Add it to your shell's startup file:"
+        if [ "$current_shell" = "fish" ]; then
+            dim "  fish_add_path $INSTALL_DIR"
+        else
+            dim "  export PATH=\"$INSTALL_DIR:\$PATH\""
+        fi
     fi
 fi
 

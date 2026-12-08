@@ -54,7 +54,7 @@ func envRun(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolving the working directory: %w", err)
 	}
-	cfg, err := nearestConfig(wd)
+	cfg, err := nearestConfig(wd, "`sonar init` writes one")
 	if err != nil {
 		return err
 	}

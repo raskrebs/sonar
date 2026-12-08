@@ -67,7 +67,13 @@ func startProject(cmd *cobra.Command, req *projectRequest) error {
 	}
 
 	path := req.cfg.Path
-	params := rpc.GroupsStartParams{ConfigPath: &path, Only: req.services, Env: callerEnv()}
+	params := rpc.GroupsStartParams{
+		ConfigPath: &path,
+		Only:       req.services,
+		Env:        callerEnv(),
+		// The CLI is the user: it may start a project anywhere.
+		AllowOutsideHome: true,
+	}
 	if params.WaitTimeoutMS, err = waitTimeoutParam(cmd.Flags()); err != nil {
 		return err
 	}
@@ -79,7 +85,7 @@ func startProject(cmd *cobra.Command, req *projectRequest) error {
 	defer stream.Close()
 
 	if startDetach {
-		return consumeStart(stream, startJSON)
+		return consumeStart(stream, startJSON, nameWidth(req.cfg))
 	}
 	return followProject(c, stream, res.StartID, req.cfg, sigs)
 }
@@ -90,10 +96,9 @@ func startProject(cmd *cobra.Command, req *projectRequest) error {
 // services — and only those: one that was already running is left alone. It
 // also returns once every service it started has exited.
 func followProject(c *client.Client, stream *client.Stream, startID string, cfg *groups.Config, sigs <-chan os.Signal) error {
-	width := 0
+	width := nameWidth(cfg)
 	colour := map[string]int{}
 	for i, s := range cfg.Services {
-		width = max(width, len(s.Name))
 		colour[s.Name] = i
 	}
 	prefix := func(name string) string { return followPrefix(name, width, colour[name]) }
@@ -122,7 +127,7 @@ func followProject(c *client.Client, stream *client.Stream, startID string, cfg 
 				continue
 			}
 			out.mu.Lock()
-			printStartChunk(ch)
+			printStartChunk(ch, width)
 			out.mu.Unlock()
 			// A service that was spawned but failed to listen is still this
 			// start's: its log says why, and Ctrl+C stops it with the rest.

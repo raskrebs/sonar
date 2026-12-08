@@ -22,19 +22,33 @@ var (
 )
 
 var logsCmd = &cobra.Command{
-	Use:               "logs <port>",
+	Use:               "logs <port|service>",
 	Short:             "Attach to a process and view its log output",
 	Args:              cobra.ExactArgs(1),
-	ValidArgsFunction: completePort,
+	ValidArgsFunction: completePortOrAnyService,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port, err := strconv.Atoi(args[0])
+		remote := onRemoteHost()
+		if !remote {
+			run, err := portlessServiceLog(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if run != nil {
+				fmt.Printf("%s %s (PID %s)\n\n",
+					display.Dim("Attaching to"),
+					display.Bold(run.Name),
+					display.Cyan(strconv.Itoa(run.PID)))
+				return tailLogSources([]ports.LogSource{{Path: run.LogPath}})
+			}
+		}
+		port, err := resolvePort(cmd.Context(), args[0], remote)
 		if err != nil {
-			return fmt.Errorf("invalid port: %s", args[0])
+			return err
 		}
 
 		bindIP, _ := cmd.Flags().GetString("ip")
 
-		if onRemoteHost() {
+		if remote {
 			// Another machine's output only reaches this terminal through the
 			// daemon that holds the bridge; there is no direct path to fall
 			// back to.

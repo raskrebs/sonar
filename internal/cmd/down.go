@@ -69,7 +69,7 @@ func downRun(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		cfg, err := nearestConfig(wd)
+		cfg, err := nearestConfig(wd, "name a group: `sonar down <group>`, or stop a port: `sonar kill <port>`")
 		if err != nil {
 			return err
 		}
