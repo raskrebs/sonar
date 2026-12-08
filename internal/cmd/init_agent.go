@@ -35,7 +35,7 @@ func runInitAgent(cmd *cobra.Command, root string, cfg *groups.Config, live []po
 		Listening:  listeningLines(root, live),
 		Draft:      withoutHeader(string(draft)),
 		Sonar:      sonarBinary(),
-		HasSkill:   skillInstalled(root),
+		HasSkill:   skillInstalled(root, userHome()),
 		Name:       cfg.Name,
 		Reference:  strings.TrimSpace(install.SkillReference()),
 	})
@@ -172,19 +172,26 @@ func insideDir(dir, root string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// skillInstalled reports whether sonar's agent skill is where an agent would
-// find it, so the prompt can point at it instead of repeating it.
-func skillInstalled(root string) bool {
-	candidates := []string{filepath.Join(root, ".claude", "skills", "sonar", "SKILL.md")}
-	if home, err := os.UserHomeDir(); err == nil {
-		candidates = append(candidates, filepath.Join(home, ".claude", "skills", "sonar", "SKILL.md"))
+// skillInstalled reports whether this sonar's agent skill, guide included, is
+// where an agent would find it, so the prompt can point at it instead of
+// repeating it. A stale skill does not count: it would teach an older format.
+func skillInstalled(root, home string) bool {
+	candidates := []string{install.SkillPath(install.ScopeProject, home, root)}
+	if home != "" {
+		candidates = append(candidates, install.SkillPath(install.ScopeUser, home, root))
 	}
 	for _, path := range candidates {
-		if _, err := os.Stat(path); err == nil {
+		if install.SkillCurrent(path) {
 			return true
 		}
 	}
 	return false
+}
+
+// userHome is the user's home directory, "" when it cannot be named.
+func userHome() string {
+	home, _ := os.UserHomeDir()
+	return home
 }
 
 // withoutHeader drops the generated comment block from a rendered config, so

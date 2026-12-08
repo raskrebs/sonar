@@ -40,7 +40,7 @@ there is one, use it instead of starting the pieces yourself:
 |---|---|
 | Start every service, in dependency order | `sonar up` |
 | Start some of them | `sonar up --only api,web` |
-| See each service's port, URL and env, without starting anything | `sonar env` |
+| See each service's port, URL and env, without starting any service | `sonar env` |
 | Stop them and release their ports | `sonar down` |
 
 `sonar up` prints one line per service with its URL and log file; a service
@@ -52,7 +52,9 @@ print — never assume the port in the README.
 To write or change a `sonar.yaml`, read
 [references/sonar-yaml.md](references/sonar-yaml.md) first: the format,
 how to work out the services, compose and monorepo recipes, and what the file
-cannot express yet. Check the result with `sonar env` and `sonar doctor`.
+cannot express yet. Check the result with `sonar doctor` and
+`sonar --no-daemon groups`; `sonar env` shows the resolved ports and env, but
+it starts the daemon and reserves a port for each `port: auto` service.
 
 ## The rules
 

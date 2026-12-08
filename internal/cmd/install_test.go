@@ -1,8 +1,12 @@
 package cmd
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/raskrebs/sonar/internal/install"
 )
 
 func TestSelectedInstallClient(t *testing.T) {
@@ -83,5 +87,44 @@ func TestInstallCommandIsRegistered(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("install command is not registered on rootCmd")
+	}
+}
+
+// TestPrintSkillCarriesTheGuide: --print shows everything the install writes,
+// the guide under a line naming where it goes.
+func TestPrintSkillCarriesTheGuide(t *testing.T) {
+	var b strings.Builder
+	printSkill(&b)
+	out := b.String()
+	if !strings.HasPrefix(out, install.SkillContent()) {
+		t.Error("--print must start with SKILL.md as installed")
+	}
+	if !strings.Contains(out, skillGuideRel) || !strings.HasSuffix(out, install.ReferenceContent()) {
+		t.Errorf("--print must end with the guide under its path:\n%.300s", out[len(install.SkillContent()):])
+	}
+	if want := filepath.Join("x", filepath.FromSlash(skillGuideRel)); install.ReferencePath(filepath.Join("x", "SKILL.md")) != want {
+		t.Errorf("skillGuideRel %q does not match install.ReferencePath", skillGuideRel)
+	}
+}
+
+// TestSkillInstalledIgnoresAStaleSkill: the prompt points at the skill only
+// when it is this sonar's, guide included.
+func TestSkillInstalledIgnoresAStaleSkill(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	path := install.SkillPath(install.ScopeUser, home, root)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(install.SkillContent()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if skillInstalled(root, home) {
+		t.Error("a skill without its guide is stale, not installed")
+	}
+	if _, err := install.InstallSkill(path, false); err != nil {
+		t.Fatal(err)
+	}
+	if !skillInstalled(root, home) {
+		t.Error("the current skill is installed")
 	}
 }

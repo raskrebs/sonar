@@ -26,6 +26,13 @@ func SkillContent() string { return skillMarkdown }
 // prompt, so the two can never teach different formats.
 func SkillReference() string { return sonarYAMLReference }
 
+// ReferenceContent is the exact bytes `sonar install skills` writes to the
+// guide: SkillReference under the managed marker, so a guide the user has
+// replaced is recognised and left alone the way an edited SKILL.md is. The
+// marker stays out of SkillReference because the prompt carries that text and
+// the marker means nothing there.
+func ReferenceContent() string { return managedMarker() + "\n\n" + sonarYAMLReference }
+
 // ReferencePath is where the sonar.yaml guide goes for a skill at skillPath.
 func ReferencePath(skillPath string) string {
 	return filepath.Join(filepath.Dir(skillPath), "references", "sonar-yaml.md")
@@ -39,7 +46,7 @@ func SkillCurrent(skillPath string) bool {
 		return false
 	}
 	ref, err := os.ReadFile(ReferencePath(skillPath))
-	return err == nil && string(ref) == SkillReference()
+	return err == nil && string(ref) == ReferenceContent()
 }
 
 // markerPrefix matches any version of the managed marker.
@@ -69,36 +76,47 @@ func IsManaged(content string) bool {
 	return false
 }
 
-// InstallSkill writes the bundled skill to path. An existing file carrying the
-// managed marker is overwritten; one without it is left alone unless force.
+// InstallSkill writes the bundled skill to path and its sonar.yaml guide to
+// ReferencePath(path). An existing file carrying the managed marker is
+// overwritten; one without it is left alone unless force, and then neither
+// file is written. The guide is written first, so a failure part way never
+// leaves a skill linking to a guide that is not there.
 func InstallSkill(path string, force bool) (Action, error) {
-	existing, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if SkillCurrent(path) {
-			return ActionUnchanged, nil
-		}
-		if !force && !IsManaged(string(existing)) {
-			return ActionSkipped, fmt.Errorf("%s exists and was not written by sonar (use --force to overwrite)", path)
-		}
-	case !os.IsNotExist(err):
-		return ActionSkipped, fmt.Errorf("could not read %s: %w", path, err)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return ActionSkipped, fmt.Errorf("could not create %s: %w", filepath.Dir(path), err)
-	}
-	if err := os.WriteFile(path, []byte(SkillContent()), 0o644); err != nil {
-		return ActionSkipped, fmt.Errorf("could not write %s: %w", path, err)
+	if SkillCurrent(path) {
+		return ActionUnchanged, nil
 	}
 	ref := ReferencePath(path)
-	if err := os.MkdirAll(filepath.Dir(ref), 0o755); err != nil {
-		return ActionSkipped, fmt.Errorf("could not create %s: %w", filepath.Dir(ref), err)
+	for _, p := range []string{path, ref} {
+		existing, err := os.ReadFile(p)
+		switch {
+		case err == nil:
+			if !force && !owned(p, string(existing)) {
+				return ActionSkipped, fmt.Errorf("%s exists and was not written by sonar (use --force to overwrite)", p)
+			}
+		case !os.IsNotExist(err):
+			return ActionSkipped, fmt.Errorf("could not read %s: %w", p, err)
+		}
 	}
-	if err := os.WriteFile(ref, []byte(SkillReference()), 0o644); err != nil {
-		return ActionSkipped, fmt.Errorf("could not write %s: %w", ref, err)
+
+	for _, f := range []struct{ path, content string }{
+		{ref, ReferenceContent()},
+		{path, SkillContent()},
+	} {
+		if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+			return ActionSkipped, fmt.Errorf("could not create %s: %w", filepath.Dir(f.path), err)
+		}
+		if err := os.WriteFile(f.path, []byte(f.content), 0o644); err != nil {
+			return ActionSkipped, fmt.Errorf("could not write %s: %w", f.path, err)
+		}
 	}
 	return ActionWrote, nil
+}
+
+// owned reports whether sonar may replace the file at path holding content:
+// it carries the managed marker, or it is the guide exactly as a build before
+// the guide had a marker wrote it.
+func owned(path, content string) bool {
+	return IsManaged(content) || (filepath.Base(path) == filepath.Base(ReferencePath("")) && content == SkillReference())
 }
 
 // UninstallSkill removes the skill directory, but only if the file carries the
@@ -117,9 +135,18 @@ func UninstallSkill(path string) (Action, error) {
 	dir := filepath.Dir(path)
 	if filepath.Base(dir) != SkillName {
 		// Defensive: never recursively remove a directory sonar did not name.
+		// The files sonar wrote go one by one: the guide only while it is
+		// still sonar's, and its directory only once nothing else is in it.
 		if err := os.Remove(path); err != nil {
 			return ActionSkipped, fmt.Errorf("could not remove %s: %w", path, err)
 		}
+		ref := ReferencePath(path)
+		if data, err := os.ReadFile(ref); err == nil && owned(ref, string(data)) {
+			if err := os.Remove(ref); err != nil {
+				return ActionSkipped, fmt.Errorf("could not remove %s: %w", ref, err)
+			}
+		}
+		_ = os.Remove(filepath.Dir(ref)) // fails, harmlessly, unless empty
 		return ActionRemoved, nil
 	}
 	if err := os.RemoveAll(dir); err != nil {

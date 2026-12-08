@@ -3,8 +3,8 @@
 `sonar.yaml` sits at the repository root, is committed, and says how the
 project runs: which long-running processes it has, how each one starts, and
 where each one finds the others. `sonar up` starts them in order, `sonar down`
-stops them, and `sonar env` shows what they would get without starting
-anything.
+stops them, and `sonar env` shows the port, URL and environment each would
+get without starting any of them.
 
 ## The format
 
@@ -184,14 +184,17 @@ change in your summary.
 
 ## Checking the file
 
-Nothing here starts anything:
+These two start nothing:
 
 - `sonar doctor` reports a file that does not load and says why.
-- `sonar env` prints every service's port, URL and expanded environment — the
-  quickest way to see that a reference resolves to what you meant.
 - `sonar --no-daemon groups` lists what the file declares. With a daemon
   running, a project it has not seen yet may not be listed until something
   starts in it.
+
+`sonar env` prints every service's port, URL and expanded environment — the
+quickest way to see that a reference resolves to what you meant. It starts no
+service, but it does start the sonar daemon if it is not running and reserves a
+port for each `port: auto` service (the port a later `sonar up` binds).
 
 If you were asked to run it: `sonar up`, read the log path it prints for any
 service that failed, and `sonar down` afterwards. `sonar up` reports a service

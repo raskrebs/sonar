@@ -46,7 +46,6 @@ all-in-Docker setup, a one-shot job, a monorepo runner that starts several apps.
 - Check the file with the binary that started you — the `sonar` on PATH may
   be an older release that does not know this format:
   - `{{.Sonar}} doctor` reports a file that does not load
-  - `{{.Sonar}} env` shows every service's port, URL and expanded env
   - `{{.Sonar}} --no-daemon groups` lists what the file declares
 {{- if .HasSkill}}
 - The `sonar` skill is installed here and documents the rest of the tool.

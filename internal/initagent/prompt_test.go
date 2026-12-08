@@ -33,13 +33,17 @@ func TestPromptCarriesWhatSonarKnows(t *testing.T) {
 		"Name the project `shop`",
 		"/opt/homebrew/bin/sonar --no-daemon groups",
 		"/opt/homebrew/bin/sonar doctor",
-		"/opt/homebrew/bin/sonar env",
 		"cannot express yet",
 		"Do not start, stop or kill anything",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt does not carry %q", want)
 		}
+	}
+	// `sonar env` starts the daemon and reserves ports, so it is no check
+	// for an agent told not to start anything.
+	if strings.Contains(got, "/opt/homebrew/bin/sonar env") {
+		t.Error("the prompt's self-check must not run `sonar env`")
 	}
 }
 

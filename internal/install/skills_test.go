@@ -64,8 +64,8 @@ func TestInstallSkillWritesTheGuideBesideIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != SkillReference() {
-		t.Error("written guide does not match the bundled one")
+	if string(got) != ReferenceContent() || !IsManaged(string(got)) {
+		t.Error("written guide does not match the bundled one under the managed marker")
 	}
 	if !strings.Contains(SkillContent(), "references/sonar-yaml.md") {
 		t.Error("SKILL.md does not link the guide it installs")
@@ -169,6 +169,78 @@ func TestUninstallSkillRemovesOnlyManagedDirectories(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 		t.Error("skill directory should be gone")
+	}
+}
+
+func TestInstallSkillRefusesAnUnmanagedGuide(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "skills", "sonar", "SKILL.md")
+	ref := ReferencePath(path)
+	mine := "# my own notes on sonar.yaml\n"
+	if err := os.MkdirAll(filepath.Dir(ref), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ref, []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	act, err := InstallSkill(path, false)
+	if err == nil || act != ActionSkipped {
+		t.Fatalf("InstallSkill = %q, %v; want skipped with an error", act, err)
+	}
+	if got, _ := os.ReadFile(ref); string(got) != mine {
+		t.Error("an unmanaged guide must be left byte-identical")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("SKILL.md must not be written when its guide is refused")
+	}
+
+	if act, err := InstallSkill(path, true); err != nil || act != ActionWrote {
+		t.Fatalf("InstallSkill --force = %q, %v", act, err)
+	}
+	if !SkillCurrent(path) {
+		t.Error("--force should write both files")
+	}
+}
+
+// TestInstallSkillWritesTheGuideFirst: when the guide cannot be written, no
+// SKILL.md is left behind linking to it.
+func TestInstallSkillWritesTheGuideFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "skills", "sonar", "SKILL.md")
+	// A file where the references directory should be makes the guide fail.
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Dir(ReferencePath(path)), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallSkill(path, true); err == nil {
+		t.Fatal("expected the guide's write to fail")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("SKILL.md was written although its guide was not")
+	}
+}
+
+func TestUninstallSkillOutsideASonarDirRemovesTheGuide(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "skills", "ports")
+	path := filepath.Join(dir, "SKILL.md")
+	if _, err := InstallSkill(path, false); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "notes.md")
+	if err := os.WriteFile(other, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	act, err := UninstallSkill(path)
+	if err != nil || act != ActionRemoved {
+		t.Fatalf("UninstallSkill = %q, %v", act, err)
+	}
+	for _, gone := range []string{path, ReferencePath(path), filepath.Dir(ReferencePath(path))} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("%s should be gone", gone)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error("a file sonar did not write must survive")
 	}
 }
 
