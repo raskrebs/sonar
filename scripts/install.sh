@@ -87,7 +87,9 @@ fi
 # and `sonar remote install` do. A release from before checksums were
 # published is installed with a note.
 ASSET="$(basename "$DOWNLOAD_URL")"
-CHECKSUMS_URL="$(echo "$RELEASE_JSON" | grep -o '"browser_download_url": *"[^"]*/sonar_checksums.txt"' | head -1 | cut -d'"' -f4)"
+# grep finds nothing for an older release; `|| true` keeps pipefail from ending
+# the script there instead of reaching the note below.
+CHECKSUMS_URL="$(echo "$RELEASE_JSON" | { grep -o '"browser_download_url": *"[^"]*/sonar_checksums.txt"' || true; } | head -1 | cut -d'"' -f4)"
 if [ -z "$CHECKSUMS_URL" ]; then
     dim "release ${TAG} publishes no checksums; the download is not verified"
 else
