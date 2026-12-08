@@ -21,21 +21,22 @@ For other services, opens a raw TCP connection to the port.`,
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completePortOrService,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Attaching is a terminal on this machine talking to a process on this
+		// machine: a docker exec, or a raw TCP connection to the port. Neither
+		// travels over the bridge, and pretending otherwise would open a shell
+		// into the wrong container. A service name is the host's to resolve,
+		// so the hint passes it on as given.
+		if onRemoteHost() {
+			return fmt.Errorf("attach cannot run on a remote host: it puts this terminal in front of a local process\nhint: ssh to the host and run `sonar attach %s` there",
+				args[0])
+		}
+
 		port, err := resolvePort(cmd.Context(), args[0], false)
 		if err != nil {
 			return err
 		}
 
 		bindIP, _ := cmd.Flags().GetString("ip")
-
-		// Attaching is a terminal on this machine talking to a process on this
-		// machine: a docker exec, or a raw TCP connection to the port. Neither
-		// travels over the bridge, and pretending otherwise would open a shell
-		// into the wrong container.
-		if onRemoteHost() {
-			return fmt.Errorf("attach cannot run on a remote host: it puts this terminal in front of a local process\nhint: ssh to the host and run `sonar attach %d` there",
-				port)
-		}
 
 		lp, err := ports.FindByPort(port, bindIP)
 		if err != nil {
