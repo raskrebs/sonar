@@ -66,6 +66,8 @@ func handleGroupsInit(_ context.Context, req *Request) (any, error) {
 		return nil, err
 	}
 	cfg := groups.Propose(root, state.ToListeningAll(snap.Ports), nil)
+	// The proposer has no alias the daemon stores; the daemon's own index does.
+	cfg.Name = req.Runtime.Scanner.FileName(root)
 	if len(p.Services) > 0 {
 		// The caller curated the proposal: names, ports and metadata are
 		// theirs, and the cmd the proposal guessed is carried onto an entry
@@ -94,7 +96,7 @@ func handleGroupsInit(_ context.Context, req *Request) (any, error) {
 		MutationResult: rpc.MutationResult{OK: true, Affected: serviceNames(cfg)},
 		Path:           target,
 		YAML:           string(data),
-		Proposal:       proposalGroup(cfg, snapshotPorts(snap)),
+		Proposal:       proposalGroup(cfg, req.Runtime.Scanner.GroupOf(cfg), snapshotPorts(snap)),
 	}
 	if !p.Write {
 		// The default is a preview: the caller gets the exact bytes a write
@@ -135,7 +137,7 @@ func mergeInit(req *Request, target string, cfg *groups.Config, snap state.Snaps
 		MutationResult: rpc.MutationResult{OK: true, Affected: serviceNames(cfg)},
 		Path:           target,
 		YAML:           string(data),
-		Proposal:       proposalGroup(merged, snapshotPorts(snap)),
+		Proposal:       proposalGroup(merged, req.Runtime.Scanner.GroupOf(merged), snapshotPorts(snap)),
 	}
 	if !write {
 		return result, nil
@@ -229,10 +231,15 @@ func serviceNames(cfg *groups.Config) []string {
 // snapshot the call read: every service of a plain proposal came from such a
 // port, so that path is unchanged, while a curated or merged file can honestly
 // carry services that are declared but down.
-func proposalGroup(cfg *groups.Config, listening map[int]bool) state.Group {
+//
+// The row is named group, the name the resolver will publish it under — in a
+// linked worktree `<project>@<worktree>`, while the file itself keeps the
+// unqualified project name — so a client can match the preview to the group it
+// already shows instead of seeing the main checkout's name twice.
+func proposalGroup(cfg *groups.Config, group string, listening map[int]bool) state.Group {
 	dir, path := cfg.Dir, cfg.Path
 	g := state.Group{
-		Name:       cfg.Name,
+		Name:       group,
 		Source:     state.SourceFile,
 		RootDir:    &dir,
 		ConfigPath: &path,

@@ -2,9 +2,12 @@ package cmd
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/raskrebs/sonar/internal/groups"
 	"github.com/spf13/cobra"
 )
 
@@ -79,4 +82,47 @@ func TestSplitAgentArgs(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+// TestInitAgentPrintsThePromptWithSeveralAgentsAndNoTerminal: with nobody
+// watching nothing is started, so several installed agents are no reason to
+// refuse — the desktop app reads the prompt exactly this way.
+func TestInitAgentPrintsThePromptWithSeveralAgentsAndNoTerminal(t *testing.T) {
+	bin := t.TempDir()
+	for _, name := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+
+	root := t.TempDir()
+	cfg := &groups.Config{Name: "shop", Dir: root, Path: filepath.Join(root, groups.ConfigName)}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	t.Cleanup(func() { os.Stdout = stdout })
+	// The prompt is larger than a pipe buffer, so it is drained while it is
+	// written rather than after.
+	drained := make(chan []byte)
+	go func() {
+		b, _ := io.ReadAll(r)
+		r.Close()
+		drained <- b
+	}()
+	runErr := runInitAgent(&cobra.Command{}, root, cfg, nil, "", nil)
+	os.Stdout = stdout
+	w.Close()
+	out := <-drained
+
+	if runErr != nil {
+		t.Fatalf("runInitAgent: %v", runErr)
+	}
+	if !strings.HasPrefix(string(out), "Write a `sonar.yaml` for this project.") {
+		t.Errorf("stdout does not start with the prompt:\n%.200s", out)
+	}
 }

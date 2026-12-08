@@ -98,6 +98,48 @@ func TestGroupsInitDryRunReturnsAParsableProposal(t *testing.T) {
 	}
 }
 
+// TestGroupsInitPreviewInAWorktreeIsTheWorktreesGroup: the file a linked
+// worktree gets carries the project's unqualified name, but the preview row is
+// the group it will run as, `<project>@<worktree>`, so a client does not take
+// it for the main checkout's group.
+func TestGroupsInitPreviewInAWorktreeIsTheWorktreesGroup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	base := resolvedDir(t, t.TempDir())
+	main := filepath.Join(base, "shop")
+	wt := filepath.Join(base, "wt", "feature-x")
+	for _, dir := range []string{filepath.Join(main, ".git", "worktrees", "feature-x"), wt} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitdir := "gitdir: " + filepath.Join(main, ".git", "worktrees", "feature-x") + "\n"
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte(gitdir), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newHarness(t, ctx)
+	h.setRows(ports.ListeningPort{
+		Port: 8000, BindAddress: "127.0.0.1", PID: 4242,
+		Process: "python", Display: "api", Command: "uv run api", Cwd: wt,
+	})
+	if _, err := h.loop.Snapshot(scanner.Include{}); err != nil {
+		t.Fatalf("priming the scanner: %v", err)
+	}
+	c := h.dial(ctx)
+
+	res, e := callInit(t, c, rpc.GroupsInitParams{RootDir: wt})
+	if e != nil {
+		t.Fatalf("groups.init: %v", e)
+	}
+	if cfg := loadYAML(t, res.YAML); cfg.Name != "shop" {
+		t.Errorf("file name = %q, want the unqualified project name shop", cfg.Name)
+	}
+	if res.Proposal.Name != "shop@feature-x" {
+		t.Errorf("proposal group = %q, want the worktree's runtime group shop@feature-x", res.Proposal.Name)
+	}
+}
+
 // TestGroupsInitWriteFlipsTheGroupToFile is the whole point of the method: the
 // file lands on disk and the next read already calls the group a file group.
 func TestGroupsInitWriteFlipsTheGroupToFile(t *testing.T) {
@@ -172,7 +214,8 @@ func TestGroupsInitRefusesToOverwrite(t *testing.T) {
 	}
 }
 
-// TestGroupsInitForceOverwrites is the other half of the same rule.
+// TestGroupsInitForceOverwrites is the other half of the same rule. The name
+// the file already gave the project survives; everything else is replaced.
 func TestGroupsInitForceOverwrites(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -190,8 +233,12 @@ func TestGroupsInitForceOverwrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != res.YAML || strings.Contains(string(b), "hand-written") {
+	if string(b) != res.YAML || !strings.Contains(string(b), "services:") {
 		t.Errorf("force did not replace the file:\n%s", b)
+	}
+	// The services are replaced; the name the project already had is kept.
+	if cfg := loadYAML(t, string(b)); cfg.Name != "hand-written" {
+		t.Errorf("name = %q, want the existing file's hand-written", cfg.Name)
 	}
 }
 

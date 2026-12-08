@@ -3,6 +3,7 @@ package groups
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -29,9 +30,8 @@ func Propose(root string, pp []ports.ListeningPort, index *Index) *Config {
 	if index == nil {
 		index = NewIndex()
 	}
-	_, worktree, _ := Find(root)
 	cfg := &Config{
-		Name: GroupName(root, worktree),
+		Name: FileName(root, index),
 		Dir:  root,
 		Path: filepath.Join(root, ConfigName),
 	}
@@ -60,6 +60,56 @@ func Propose(root string, pp []ports.ListeningPort, index *Index) *Config {
 		cfg.Services = append(cfg.Services, proposeService(p, root, index, used))
 	}
 	return cfg
+}
+
+// FileName is the name a committed sonar.yaml should carry for the checkout at
+// root. A name the project already has wins: the `name:` of a sonar.yaml at
+// root, then — in a linked worktree — the project name the main checkout
+// decides (index's alias for it, else the main checkout's sonar.yaml, else its
+// directory). A plain checkout without a file is named after its directory.
+//
+// The name is never qualified: a linked worktree's file carries the same name
+// as the main checkout's, and the resolver adds `@<worktree>` at run time, so
+// the file reads the same in every checkout and they all group under one
+// project. index may be nil.
+func FileName(root string, index *Index) string {
+	if index == nil {
+		index = NewIndex()
+	}
+	if name := declaredName(root); name != "" {
+		return unqualified(name)
+	}
+	if co, ok := Locate(root); ok && co.Linked() {
+		return unqualified(index.ProjectName(co.Main))
+	}
+	return unqualified(filepath.Base(root))
+}
+
+// declaredName is the `name:` the config in dir states outright, "" when there
+// is no config or it names nothing. A file without a `name:` has no name of
+// its own to keep; the loader's fallback (the directory) is not one.
+func declaredName(dir string) string {
+	present := FilesIn(dir)
+	if len(present) == 0 {
+		return ""
+	}
+	data, err := os.ReadFile(present[0])
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Name string `yaml:"name"`
+	}
+	if yaml.Unmarshal(data, &doc) != nil {
+		return ""
+	}
+	return strings.TrimSpace(doc.Name)
+}
+
+// unqualified drops a `@<worktree>` suffix: a file's name is the project's.
+func unqualified(name string) string {
+	base, _, _ := strings.Cut(name, "@")
+	return base
 }
 
 // serviceKey collapses the several bind addresses of one listener (IPv4 and
