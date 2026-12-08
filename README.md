@@ -451,8 +451,13 @@ sonar init --agent claude -- --allow-dangerously-skip-permissions
 ```
 
 `--agent` opens the coding agent you already have, in this terminal, with the
-prompt already sent: what sonar knows, the draft it would have written, the
-format, and the rule that it writes the file and starts nothing. You watch it
+prompt already sent: what sonar knows, the draft it would have written, and
+the same sonar.yaml guide the skill installs — the format, how to work out the
+services, recipes for compose and monorepos, and what the file cannot express
+yet. It starts nothing; besides the file it may make a one-line change that
+lets a hard-coded port follow sonar while keeping the old value as the default
+(`"127.0.0.1:${PORT:-5432}:5432"` in a compose file, say), and it lists every
+such change when it is done. You watch it
 read the repository and approve its edits exactly as you always do — it is your
 agent, under your permissions — and anything after `--` is passed to it. sonar
 knows `claude`, `codex`, `cursor-agent` and `opencode`; with several installed,
@@ -866,9 +871,11 @@ with `tail_logs`, `health_check`, `dependency_graph`, `port_history` and
 running and reconnects on its own if one goes away; its logs go to stderr,
 because stdout carries the protocol.
 
-`install skills` writes the bundled skill, which teaches an agent to start
-servers with `sonar start --`, to `sonar wait` instead of sleeping, and to
-clean up what it started. `install hooks` adds two Claude Code hooks: one
+`install skills` writes the bundled skill, which teaches an agent to bring a
+project up with `sonar up` (or a single server with `sonar start --`), to
+`sonar wait` instead of sleeping, and to clean up what it started. Beside it,
+`references/sonar-yaml.md` is the guide the agent reads before writing or
+changing a `sonar.yaml`. `install hooks` adds two Claude Code hooks: one
 exports `SONAR_SESSION` so everything a session starts is attributed to it, the
 other suggests `sonar start --` when a bare dev server is about to run (it
 advises, it never blocks). Both take `--scope project|user`, `--print` and

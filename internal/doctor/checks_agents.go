@@ -176,7 +176,6 @@ func checkSkillsInstalled(_ context.Context, env *Env) rpc.DoctorCheck {
 		}
 	}
 	root := gitRootOf(env.Project)
-	want := install.SkillContent()
 
 	var looked []string
 	for _, scope := range []struct {
@@ -193,7 +192,7 @@ func checkSkillsInstalled(_ context.Context, env *Env) rpc.DoctorCheck {
 			continue
 		}
 		switch {
-		case string(data) == want:
+		case install.SkillCurrent(path):
 			return rpc.DoctorCheck{
 				Status:  StatusOK,
 				Summary: fmt.Sprintf("skill installed (%s scope)", scope.name),

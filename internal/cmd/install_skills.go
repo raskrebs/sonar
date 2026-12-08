@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/raskrebs/sonar/internal/install"
@@ -20,12 +21,15 @@ var installSkillsCmd = &cobra.Command{
 	Use:   "skills",
 	Short: "Install the bundled sonar skill for a coding agent",
 	Long: "Install the bundled sonar skill.\n\n" +
-		"It teaches the agent to start servers with `sonar start --`, wait for\n" +
-		"ports instead of sleeping, and clean up what it started.",
+		"It teaches the agent to bring up a project with `sonar up` when it has a\n" +
+		"sonar.yaml, to start other servers with `sonar start --`, to wait for\n" +
+		"ports instead of sleeping, and to clean up what it started.\n\n" +
+		"Beside SKILL.md it writes " + skillGuideRel + ", the guide to writing a\n" +
+		"sonar.yaml that the skill links to. --print prints both.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if installSkillsPrint {
-			fmt.Print(install.SkillContent())
+			printSkill(os.Stdout)
 			return nil
 		}
 		if !installSkillsClaudeCode {
@@ -62,6 +66,17 @@ func init() {
 	installSkillsCmd.Flags().BoolVar(&installSkillsUninstall, "uninstall", false, "Remove what sonar installed")
 	installSkillsCmd.Flags().BoolVar(&installSkillsForce, "force", false, "Overwrite a file sonar did not write")
 	installCmd.AddCommand(installSkillsCmd)
+}
+
+// skillGuideRel is where the sonar.yaml guide sits relative to SKILL.md.
+const skillGuideRel = "references/sonar-yaml.md"
+
+// printSkill writes what `sonar install skills` installs: SKILL.md, then the
+// guide under a line naming the path it goes to beside SKILL.md.
+func printSkill(w io.Writer) {
+	fmt.Fprint(w, install.SkillContent())
+	fmt.Fprintf(w, "\n<!-- ======== %s (installed beside SKILL.md) ======== -->\n\n", skillGuideRel)
+	fmt.Fprint(w, install.ReferenceContent())
 }
 
 // installTargetPath resolves a --scope value into a concrete path using one of
