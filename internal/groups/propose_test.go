@@ -87,6 +87,47 @@ func TestProposeNamesWorktreesAndDedupes(t *testing.T) {
 	}
 }
 
+// TestFileNameKeepsTheProjectsName: a new file keeps a name the project
+// already has — its own sonar.yaml's, then the main checkout's, then a stored
+// alias — and is never qualified with the worktree.
+func TestFileNameKeepsTheProjectsName(t *testing.T) {
+	t.Run("a plain checkout is its directory", func(t *testing.T) {
+		f := newFixture(t)
+		if got := FileName(f.repo, nil); got != "sonar" {
+			t.Errorf("FileName = %q, want sonar", got)
+		}
+	})
+	t.Run("a worktree takes the main checkout's sonar.yaml name", func(t *testing.T) {
+		f := newFixture(t)
+		writeFile(t, filepath.Join(f.repo, ConfigName), "name: shop\nservices: []\n")
+		if got := FileName(f.worktree, nil); got != "shop" {
+			t.Errorf("FileName = %q, want the main checkout's shop", got)
+		}
+	})
+	t.Run("a worktree takes the project's alias", func(t *testing.T) {
+		f := newFixture(t)
+		index := NewIndex()
+		index.SetAliases(map[string]string{f.repo: "storefront"})
+		if got := FileName(f.worktree, index); got != "storefront" {
+			t.Errorf("FileName = %q, want the alias storefront", got)
+		}
+	})
+	t.Run("a file at root keeps its own name, unqualified", func(t *testing.T) {
+		f := newFixture(t)
+		writeFile(t, filepath.Join(f.worktree, ConfigName), "name: shop@feature-x\nservices: []\n")
+		if got := FileName(f.worktree, nil); got != "shop" {
+			t.Errorf("FileName = %q, want shop", got)
+		}
+	})
+	t.Run("a file without a name is no name", func(t *testing.T) {
+		f := newFixture(t)
+		writeFile(t, filepath.Join(f.worktree, ConfigName), "services: []\n")
+		if got := FileName(f.worktree, nil); got != "sonar" {
+			t.Errorf("FileName = %q, want the main checkout's sonar", got)
+		}
+	})
+}
+
 func TestProposeEmptyRepo(t *testing.T) {
 	f := newFixture(t)
 	cfg := Propose(f.repo, nil, nil)

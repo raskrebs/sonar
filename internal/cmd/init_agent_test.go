@@ -105,10 +105,19 @@ func TestInitAgentPrintsThePromptWithSeveralAgentsAndNoTerminal(t *testing.T) {
 	}
 	stdout := os.Stdout
 	os.Stdout = w
+	t.Cleanup(func() { os.Stdout = stdout })
+	// The prompt is larger than a pipe buffer, so it is drained while it is
+	// written rather than after.
+	drained := make(chan []byte)
+	go func() {
+		b, _ := io.ReadAll(r)
+		r.Close()
+		drained <- b
+	}()
 	runErr := runInitAgent(&cobra.Command{}, root, cfg, nil, "", nil)
 	os.Stdout = stdout
 	w.Close()
-	out, _ := io.ReadAll(r)
+	out := <-drained
 
 	if runErr != nil {
 		t.Fatalf("runInitAgent: %v", runErr)

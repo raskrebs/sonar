@@ -46,6 +46,15 @@ func (l *Loop) GroupOf(cfg *groups.Config) string {
 	return l.index().GroupOf(cfg)
 }
 
+// FileName is the `name:` a new sonar.yaml at root should carry, read against
+// the daemon's index so a project renamed with `groups.rename` keeps that name
+// in a linked worktree's file too (see groups.FileName).
+func (l *Loop) FileName(root string) string {
+	l.attr.mu.Lock()
+	defer l.attr.mu.Unlock()
+	return groups.FileName(root, l.index())
+}
+
 // PlanGroupRename works out what `groups.rename` changes, against the groups
 // the caller read and the index they were built from.
 func (l *Loop) PlanGroupRename(gg []state.Group, from, to string) (*groups.RenamePlan, error) {

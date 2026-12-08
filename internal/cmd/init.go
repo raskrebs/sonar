@@ -128,7 +128,7 @@ func initRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	fmt.Printf("wrote %s: group %s with %d %s\n",
-		target, cfg.Name, len(cfg.Services), pluralWord(len(cfg.Services), "service"))
+		target, runtimeGroup(cfg), len(cfg.Services), pluralWord(len(cfg.Services), "service"))
 	if len(cfg.Services) == 0 {
 		fmt.Fprintln(os.Stderr, "note: nothing was listening inside this project, so no services were proposed")
 	}
@@ -180,8 +180,16 @@ func initMerge(target string, cfg *groups.Config) error {
 		return err
 	}
 	fmt.Printf("merged %d %s into %s: group %s\n",
-		len(adds), pluralWord(len(adds), "service"), target, merged.Name)
+		len(adds), pluralWord(len(adds), "service"), target, runtimeGroup(merged))
 	return nil
+}
+
+// runtimeGroup is the group a config's services run under, which is what a
+// success line names: the file's `name:` in a main checkout, and
+// `<project>@<worktree>` in a linked worktree, whose file keeps the
+// unqualified project name.
+func runtimeGroup(cfg *groups.Config) string {
+	return groups.NewIndex().GroupOf(cfg)
 }
 
 // parseInitServices reads the repeatable --service flag. The form is

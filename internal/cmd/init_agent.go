@@ -41,26 +41,27 @@ func runInitAgent(cmd *cobra.Command, root string, cfg *groups.Config, live []po
 	}
 
 	agent, resolveErr := initagent.Resolve(name, nil)
-	// Without a terminal nothing is started, so which of several installed
-	// agents would have been is no question: the prompt is the answer, and
-	// the desktop app reads it this way.
-	var ambiguous *initagent.AmbiguousError
-	if errors.As(resolveErr, &ambiguous) && !interactiveTerminal() {
-		fmt.Fprintln(os.Stderr, "not a terminal; printing the prompt")
-		fmt.Println(prompt)
-		return nil
-	}
+	terminal := interactiveTerminal()
 	// A choice the user has to make — which of several agents, or a name that
-	// is not one sonar knows — is an error, not a wall of prompt.
-	if resolveErr != nil && !errors.Is(resolveErr, initagent.ErrNoAgent) {
+	// is not one sonar knows — is an error, not a wall of prompt. Without a
+	// terminal nothing is started, so which of several installed agents would
+	// have been is no question: the prompt is the answer, and the desktop app
+	// reads it this way.
+	var ambiguous *initagent.AmbiguousError
+	promptOnly := errors.Is(resolveErr, initagent.ErrNoAgent) ||
+		(!terminal && errors.As(resolveErr, &ambiguous))
+	if resolveErr != nil && !promptOnly {
 		return resolveErr
 	}
-	if resolveErr != nil || !interactiveTerminal() {
+	if resolveErr != nil || !terminal {
 		// Nothing to hand it to, or nobody watching: the prompt is still the
 		// useful thing, so it goes to stdout to be piped or pasted.
-		if resolveErr != nil {
+		switch {
+		case errors.Is(resolveErr, initagent.ErrNoAgent):
 			fmt.Fprintf(os.Stderr, "%s; printing the prompt instead\n\n", resolveErr)
-		} else {
+		case resolveErr != nil:
+			fmt.Fprint(os.Stderr, "not a terminal; printing the prompt instead of starting an agent\n\n")
+		default:
 			fmt.Fprintf(os.Stderr, "not a terminal; printing the prompt instead of starting %s\n\n", agent.Name)
 		}
 		fmt.Println(prompt)
@@ -88,7 +89,7 @@ func reportInitResult(root string) error {
 		return err
 	}
 	fmt.Printf("\n%s: group %s with %d %s\n",
-		shortPath(cfg.Path), cfg.Name, len(cfg.Services), pluralWord(len(cfg.Services), "service"))
+		shortPath(cfg.Path), runtimeGroup(cfg), len(cfg.Services), pluralWord(len(cfg.Services), "service"))
 	for _, s := range cfg.Services {
 		where := ""
 		switch {
