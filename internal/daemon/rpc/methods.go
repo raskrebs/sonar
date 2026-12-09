@@ -1010,13 +1010,15 @@ func (RemoteCallResult) JSONSchema() *jsonschema.Schema {
 // written down — "lan" or "public" — because there is no safe default between
 // "this room" and "the internet". ListenPort applies to a LAN share only.
 // Replace stops a share already live for the same key rather than failing with
-// share_limit_reached.
+// share_limit_reached. KeepAwake holds the machine awake (macOS: caffeinate)
+// for as long as the share is live.
 type ShareCreateParams struct {
 	Target     Selector `json:"target"`
 	Reach      string   `json:"reach" jsonschema:"enum=lan,enum=public"`
 	TTL        *string  `json:"ttl,omitempty"`
 	ListenPort *int     `json:"listen_port,omitempty"`
 	Replace    bool     `json:"replace,omitempty"`
+	KeepAwake  bool     `json:"keep_awake,omitempty"`
 }
 
 type ShareCreateResult struct {

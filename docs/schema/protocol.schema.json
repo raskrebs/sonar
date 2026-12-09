@@ -4038,6 +4038,9 @@
         },
         "replace": {
           "type": "boolean"
+        },
+        "keep_awake": {
+          "type": "boolean"
         }
       },
       "type": "object",

@@ -47,6 +47,7 @@ var (
 	shareStop    bool
 	shareList    bool
 	shareJSON    bool
+	shareCaf     bool
 )
 
 var shareCmd = &cobra.Command{
@@ -60,7 +61,9 @@ var shareCmd = &cobra.Command{
 		"sonar starts the sign-in here and finishes the share afterwards; it works\n" +
 		"over SSH, and there is no separate login command.\n\n" +
 		"The daemon holds the share, so this command prints the URL and exits.\n" +
-		"The share ends when the service stops, or when the TTL runs out.",
+		"The share ends when the service stops, or when the TTL runs out.\n\n" +
+		"--caf keeps the Mac awake (caffeinate) while the share is live, so it\n" +
+		"does not cut off when you step away.",
 	Args: cobra.MaximumNArgs(1),
 	// Hidden while the share work is parked: the command works for whoever
 	// knows it, and stays out of the help until the feature is announced.
@@ -86,6 +89,8 @@ func init() {
 		"Stop the share on this port, or every share with no port")
 	shareCmd.Flags().BoolVar(&shareList, "list", false,
 		"List the shares this machine is holding")
+	shareCmd.Flags().BoolVar(&shareCaf, "caf", false,
+		"Keep this Mac awake while the share is live (caffeinate)")
 	shareCmd.Flags().BoolVar(&shareJSON, "json", false, "Output JSON")
 	rootCmd.AddCommand(shareCmd)
 }
@@ -124,9 +129,10 @@ func runShare(cmd *cobra.Command, args []string) error {
 	defer c.Close()
 
 	params := rpc.ShareCreateParams{
-		Target:  rpc.Selector{Port: &port},
-		Reach:   reach,
-		Replace: shareReplace,
+		Target:    rpc.Selector{Port: &port},
+		Reach:     reach,
+		Replace:   shareReplace,
+		KeepAwake: shareCaf,
 	}
 	if ttl != "" {
 		params.TTL = &ttl

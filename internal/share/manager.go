@@ -69,6 +69,9 @@ type Manager struct {
 	// dial: a test that had to stand up a Postgres to prove the refusal would
 	// not be run.
 	probeFn func(ctx context.Context, addr string) (probeResult, error)
+	// keepAwake holds the machine awake for a share asked to. A seam so the
+	// tests do not keep the machine running them awake.
+	keepAwake func(ctx context.Context) (func(), error)
 	// connectTimeout is how long Create waits for `ready`.
 	connectTimeout time.Duration
 	// installID is this machine's id for the fallback key.
@@ -140,6 +143,9 @@ func New(opts Options) *Manager {
 	}
 	if m.dial == nil {
 		m.dial = tunnel.Run
+	}
+	if m.keepAwake == nil {
+		m.keepAwake = keepAwake
 	}
 	if m.connectTimeout <= 0 {
 		m.connectTimeout = connectTimeout
@@ -253,8 +259,22 @@ func (m *Manager) Create(ctx context.Context, snap state.Snapshot, p rpc.ShareCr
 		OnRequest: func(entry tunnel.RequestLog) { l.record(entry) },
 	}
 
+	// The hold lives exactly as long as the tunnel: stopped, expired, or the
+	// service gone, the machine is free to sleep again.
+	release := func() {}
+	if p.KeepAwake {
+		stop, err := m.keepAwake(runCtx)
+		if err != nil {
+			notes = append(notes, err.Error())
+		} else {
+			release = stop
+			notes = append(notes, awakeNote)
+		}
+	}
+
 	go func() {
 		defer close(l.done)
+		defer release()
 		err := m.dial(runCtx, cfg)
 		readyOnce.Do(func() { close(ready) })
 		m.finished(l, err)
@@ -271,7 +291,7 @@ func (m *Manager) Create(ctx context.Context, snap state.Snapshot, p rpc.ShareCr
 
 	out := l.snapshot()
 	m.log.Info("share published", "slug", view.Slug, "url", out.URL,
-		"port", t.Port, "status", out.Status, "ttl", ttl)
+		"port", t.Port, "status", out.Status, "ttl", ttl, "keep_awake", p.KeepAwake)
 	return out, notes, nil
 }
 
