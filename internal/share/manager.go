@@ -69,6 +69,9 @@ type Manager struct {
 	// dial: a test that had to stand up a Postgres to prove the refusal would
 	// not be run.
 	probeFn func(ctx context.Context, addr string) (probeResult, error)
+	// keepAwake holds the machine awake for a share asked to. A seam so the
+	// tests do not keep the machine running them awake.
+	keepAwake awakeFunc
 	// connectTimeout is how long Create waits for `ready`.
 	connectTimeout time.Duration
 	// installID is this machine's id for the fallback key.
@@ -110,6 +113,8 @@ type live struct {
 	// stopping is set when a person ended the share, so the goroutine that
 	// notices the tunnel finishing does not tell the relay a second time.
 	stopping bool
+	// release lets the machine sleep again; nil when --caf did not hold it.
+	release func()
 
 	logs []string
 }
@@ -140,6 +145,9 @@ func New(opts Options) *Manager {
 	}
 	if m.dial == nil {
 		m.dial = tunnel.Run
+	}
+	if m.keepAwake == nil {
+		m.keepAwake = keepAwake
 	}
 	if m.connectTimeout <= 0 {
 		m.connectTimeout = connectTimeout
@@ -189,7 +197,14 @@ func (m *Manager) Create(ctx context.Context, snap state.Snapshot, p rpc.ShareCr
 	// slug would have the relay hand the share to the new connection and tell
 	// the old one it was replaced, for no gain.
 	if existing, ok := m.liveFor(t); ok {
-		return existing.snapshot(), nil, nil
+		// Asking again with --caf adds the hold to the share already live.
+		var notes []string
+		if p.KeepAwake {
+			if note := m.holdAwake(context.WithoutCancel(ctx), existing); note != "" {
+				notes = append(notes, note)
+			}
+		}
+		return existing.snapshot(), notes, nil
 	}
 
 	// Ask the port what it is before reserving anything. A share pointed at a
@@ -253,8 +268,15 @@ func (m *Manager) Create(ctx context.Context, snap state.Snapshot, p rpc.ShareCr
 		OnRequest: func(entry tunnel.RequestLog) { l.record(entry) },
 	}
 
+	// The hold lives exactly as long as the tunnel: stopped, expired, or the
+	// service gone, the machine is free to sleep again.
+	if p.KeepAwake {
+		notes = append(notes, m.holdAwake(context.WithoutCancel(ctx), l))
+	}
+
 	go func() {
 		defer close(l.done)
+		defer l.releaseAwake()
 		err := m.dial(runCtx, cfg)
 		readyOnce.Do(func() { close(ready) })
 		m.finished(l, err)
@@ -271,7 +293,7 @@ func (m *Manager) Create(ctx context.Context, snap state.Snapshot, p rpc.ShareCr
 
 	out := l.snapshot()
 	m.log.Info("share published", "slug", view.Slug, "url", out.URL,
-		"port", t.Port, "status", out.Status, "ttl", ttl)
+		"port", t.Port, "status", out.Status, "ttl", ttl, "keep_awake", p.KeepAwake)
 	return out, notes, nil
 }
 
@@ -523,6 +545,9 @@ func (m *Manager) StopAll() {
 		if l.cancel != nil {
 			l.cancel()
 		}
+		// Released here and not only when the tunnel goroutine notices: the
+		// daemon may exit before it gets the chance.
+		l.releaseAwake()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = m.stopRemote(ctx, slug)
 		cancel()
