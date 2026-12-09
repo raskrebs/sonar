@@ -3995,6 +3995,9 @@
         },
         "bytes_out": {
           "type": "integer"
+        },
+        "keep_awake": {
+          "type": "boolean"
         }
       },
       "type": "object",

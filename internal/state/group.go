@@ -94,6 +94,9 @@ type Share struct {
 	LastActiveAt *string `json:"last_active_at" jsonschema:"nullable"`
 	Requests     int64   `json:"requests"`
 	BytesOut     int64   `json:"bytes_out"`
+	// KeepAwake is whether the daemon is holding this machine awake for the
+	// share (`sonar share --caf`).
+	KeepAwake bool `json:"keep_awake,omitempty"`
 }
 
 // Key is the delta identity: the share id, namespaced by host.

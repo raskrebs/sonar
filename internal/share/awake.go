@@ -3,36 +3,55 @@ package share
 import (
 	"context"
 	"errors"
-	"os"
-	"os/exec"
-	"runtime"
-	"strconv"
 )
 
-// keepAwake holds the machine awake until the returned func is called.
+// keepAwake holds the machine awake until the returned func is called, and
+// says in one sentence what that hold does and does not cover.
 //
-// A share served from a laptop is only as alive as the laptop: walk away, the
-// Mac idles to sleep, and the person on the other end of the link gets a 502.
+// A share served from a laptop is only as alive as the laptop: walk away, it
+// idles to sleep, and the person on the other end of the link gets a 502.
 // `sonar share --caf` asks the daemon to hold the machine awake for exactly as
 // long as the share is live — not the terminal, which is gone the moment the
 // URL is printed.
 //
-// On macOS this is caffeinate: -i stops idle sleep, -s stops system sleep on
-// AC power, and -w ties it to the daemon so a daemon killed hard does not
-// leave the Mac awake forever. Closing the lid on battery still sleeps; nothing
-// short of a kernel extension stops that, and the note says so.
-func keepAwake(ctx context.Context) (func(), error) {
-	if runtime.GOOS != "darwin" {
-		return nil, errors.New("--caf keeps a Mac awake; on this machine the share stops if it sleeps")
+// Each platform has its own file: caffeinate on macOS, systemd-inhibit on
+// Linux, SetThreadExecutionState on Windows. Where none of them is available
+// the error says why, and the share goes ahead with a warning rather than
+// failing: the link still works for as long as the machine stays up.
+type awakeFunc func(ctx context.Context) (release func(), note string, err error)
+
+// errAwakeUnsupported is the answer on a platform with no way to hold sleep.
+var errAwakeUnsupported = errors.New("--caf has no way to keep this kind of machine awake, so it may still sleep and take the share with it")
+
+// holdAwake takes the hold for l if it does not have one, and returns the
+// sentence to show the person either way. The hold is tied to the tunnel: it is
+// released when the share ends however it ends.
+func (m *Manager) holdAwake(ctx context.Context, l *live) string {
+	l.mu.Lock()
+	held := l.release != nil
+	l.mu.Unlock()
+	if held {
+		return ""
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(ctx, "caffeinate", "-i", "-s", "-w", strconv.Itoa(os.Getpid()))
-	if err := cmd.Start(); err != nil {
-		cancel()
-		return nil, errors.New("could not start caffeinate, so this Mac may still sleep: " + err.Error())
+	release, note, err := m.keepAwake(ctx)
+	if err != nil {
+		return err.Error()
 	}
-	go func() { _ = cmd.Wait() }()
-	return cancel, nil
+	l.mu.Lock()
+	l.release = release
+	l.share.KeepAwake = true
+	l.mu.Unlock()
+	return note
 }
 
-const awakeNote = "This Mac is kept awake while the share is live. Closing the lid on battery still puts it to sleep."
+// releaseAwake lets the machine sleep again. Safe to call when nothing is held.
+func (l *live) releaseAwake() {
+	l.mu.Lock()
+	release := l.release
+	l.release = nil
+	l.share.KeepAwake = false
+	l.mu.Unlock()
+	if release != nil {
+		release()
+	}
+}

@@ -302,12 +302,15 @@ type fakeTunnel struct {
 	// connected controls whether the dial reports StateConnected. False leaves
 	// the share `connecting`, which is what a slow relay looks like.
 	connected bool
+	// linger is how long a cancelled dial takes to return, the way a real
+	// tunnel spends a moment closing its connection.
+	linger time.Duration
 }
 
 func (f *fakeTunnel) run(ctx context.Context, cfg tunnel.Config) error {
 	f.mu.Lock()
 	f.seen = append(f.seen, cfg)
-	end, connected := f.end, f.connected
+	end, connected, linger := f.end, f.connected, f.linger
 	f.mu.Unlock()
 
 	if connected && cfg.OnStatus != nil {
@@ -317,6 +320,7 @@ func (f *fakeTunnel) run(ctx context.Context, cfg tunnel.Config) error {
 		return end
 	}
 	<-ctx.Done()
+	time.Sleep(linger)
 	return nil
 }
 

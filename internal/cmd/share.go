@@ -62,8 +62,10 @@ var shareCmd = &cobra.Command{
 		"over SSH, and there is no separate login command.\n\n" +
 		"The daemon holds the share, so this command prints the URL and exits.\n" +
 		"The share ends when the service stops, or when the TTL runs out.\n\n" +
-		"--caf keeps the Mac awake (caffeinate) while the share is live, so it\n" +
-		"does not cut off when you step away.",
+		"--caf keeps the machine awake while the share is live, so it does not\n" +
+		"cut off when you step away: caffeinate on macOS, systemd-inhibit on\n" +
+		"Linux, the system's own sleep hold on Windows. Where that is not\n" +
+		"possible the share still goes ahead, with a warning.",
 	Args: cobra.MaximumNArgs(1),
 	// Hidden while the share work is parked: the command works for whoever
 	// knows it, and stays out of the help until the feature is announced.
@@ -90,7 +92,7 @@ func init() {
 	shareCmd.Flags().BoolVar(&shareList, "list", false,
 		"List the shares this machine is holding")
 	shareCmd.Flags().BoolVar(&shareCaf, "caf", false,
-		"Keep this Mac awake while the share is live (caffeinate)")
+		"Keep this machine awake while the share is live")
 	shareCmd.Flags().BoolVar(&shareJSON, "json", false, "Output JSON")
 	rootCmd.AddCommand(shareCmd)
 }
@@ -147,8 +149,20 @@ func runShare(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	printShare(res.Share, port)
+	if w := cafWarning(shareCaf, res.Share); w != "" {
+		fmt.Println(display.Yellow("  " + w))
+	}
 	printNotes(res.Notes)
 	return nil
+}
+
+// cafWarning is the line a person must not miss: they asked for --caf and the
+// machine is not being held awake. The note under it says why.
+func cafWarning(asked bool, s state.Share) string {
+	if !asked || s.KeepAwake {
+		return ""
+	}
+	return "⚠ --caf could not keep this machine awake — the share stops if it sleeps."
 }
 
 // reachFrom is the whole of the "no default" rule.
@@ -388,6 +402,9 @@ func shareListRun(ctx context.Context) error {
 		status := s.Status
 		if s.StatusReason != "" {
 			status += " — " + s.StatusReason
+		}
+		if s.KeepAwake {
+			status += " · kept awake"
 		}
 		fmt.Printf("%s %s %s  %s\n",
 			display.BoldCyan(s.URL),

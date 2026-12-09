@@ -344,3 +344,15 @@ func writeTestJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+func TestCafWarnsWhenTheMachineIsNotHeldAwake(t *testing.T) {
+	if w := cafWarning(true, state.Share{KeepAwake: false}); !strings.Contains(w, "could not keep this machine awake") {
+		t.Fatalf("asked for --caf and not held, but the warning was %q", w)
+	}
+	if w := cafWarning(true, state.Share{KeepAwake: true}); w != "" {
+		t.Fatalf("held awake, yet warned: %q", w)
+	}
+	if w := cafWarning(false, state.Share{}); w != "" {
+		t.Fatalf("warned about --caf when it was not asked for: %q", w)
+	}
+}

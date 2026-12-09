@@ -20,18 +20,18 @@ type fakeAwake struct {
 	err      error
 }
 
-func (f *fakeAwake) hold(context.Context) (func(), error) {
+func (f *fakeAwake) hold(context.Context) (func(), string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return nil, f.err
+		return nil, "", f.err
 	}
 	f.taken++
 	return func() {
 		f.mu.Lock()
 		f.released++
 		f.mu.Unlock()
-	}, nil
+	}, "This machine is kept awake while the share is live.", nil
 }
 
 func (f *fakeAwake) counts() (int, int) {
@@ -64,12 +64,15 @@ func TestKeepAwakeHoldsTheMachineUntilTheShareIsStopped(t *testing.T) {
 	e.m.keepAwake = awake.hold
 	ctx := context.Background()
 
-	_, notes, err := e.m.Create(ctx, committedSnapshot(3000, "acme", "", "web"), awakeParams(3000))
+	share, notes, err := e.m.Create(ctx, committedSnapshot(3000, "acme", "", "web"), awakeParams(3000))
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	if taken, released := awake.counts(); taken != 1 || released != 0 {
 		t.Fatalf("while live: taken %d, released %d; want 1, 0", taken, released)
+	}
+	if !share.KeepAwake || !e.m.List()[0].KeepAwake {
+		t.Fatal("the share does not say it is keeping the machine awake")
 	}
 	if !strings.Contains(strings.Join(notes, " "), "awake") {
 		t.Fatalf("nothing told the person the machine is kept awake: %q", notes)
@@ -125,7 +128,54 @@ func TestKeepAwakeThatCannotBeHadIsANoteNotAFailure(t *testing.T) {
 	if share.URL == "" {
 		t.Fatal("no URL")
 	}
+	if share.KeepAwake {
+		t.Fatal("the share claims a hold it does not have, so the CLI would not warn")
+	}
 	if !strings.Contains(strings.Join(notes, " "), "macOS only") {
 		t.Fatalf("the person was not told why the machine may sleep: %q", notes)
+	}
+}
+
+// Sharing without --caf and then asking again with it adds the hold to the
+// share already live, once.
+func TestAskingAgainWithKeepAwakeHoldsTheLiveShare(t *testing.T) {
+	e := newEnv(t)
+	awake := &fakeAwake{}
+	e.m.keepAwake = awake.hold
+	ctx := context.Background()
+	snap := committedSnapshot(3000, "acme", "", "web")
+
+	if _, _, err := e.m.Create(ctx, snap, createParams(3000, ReachPublic)); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := e.m.Create(ctx, snap, awakeParams(3000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.KeepAwake {
+		t.Fatal("asking again with --caf did not hold the machine awake")
+	}
+	if _, _, err := e.m.Create(ctx, snap, awakeParams(3000)); err != nil {
+		t.Fatal(err)
+	}
+	if taken, _ := awake.counts(); taken != 1 {
+		t.Fatalf("took %d holds for one share", taken)
+	}
+}
+
+// StopAll is the daemon shutting down; the hold must not outlive it.
+func TestShuttingDownReleasesTheHold(t *testing.T) {
+	e := newEnv(t)
+	// The daemon can exit while the tunnel is still closing, so the release
+	// cannot wait for the tunnel to finish.
+	e.dialer.linger = time.Second
+	awake := &fakeAwake{}
+	e.m.keepAwake = awake.hold
+	if _, _, err := e.m.Create(context.Background(), committedSnapshot(3000, "acme", "", "web"), awakeParams(3000)); err != nil {
+		t.Fatal(err)
+	}
+	e.m.StopAll()
+	if _, released := awake.counts(); released != 1 {
+		t.Fatal("the daemon stopping left the machine held awake")
 	}
 }
