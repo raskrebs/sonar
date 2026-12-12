@@ -1,11 +1,14 @@
 package cmd
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/raskrebs/sonar/internal/config"
 	"github.com/raskrebs/sonar/internal/display"
 )
 
@@ -79,5 +82,81 @@ func TestEffectiveColumns(t *testing.T) {
 	want := []string{"port", "cpu", "mem", "state", "uptime", "connections"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("stats+config columns = %v, want %v", got, want)
+	}
+}
+
+func TestConfigSetGetUnsetIdleTimeout(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var out, errOut bytes.Buffer
+
+	// Unset: the default is printed, and said to be the default.
+	if err := runConfigGet(&out, &errOut, "daemon.idle_timeout"); err != nil {
+		t.Fatalf("get before set: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "30m" || !strings.Contains(errOut.String(), "default") {
+		t.Fatalf("get before set = %q / %q, want 30m and a default note", out.String(), errOut.String())
+	}
+
+	out.Reset()
+	if err := runConfigSet(&out, "daemon.idle_timeout", "0"); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if !strings.Contains(out.String(), "sonar daemon restart") {
+		t.Errorf("set did not say the daemon needs a restart: %q", out.String())
+	}
+	cfg, warnings := config.Load()
+	if len(warnings) > 0 {
+		t.Fatalf("the written file does not load cleanly: %v", warnings)
+	}
+	if got := cfg.Daemon.ResolvedIdleTimeout(); got != 0 {
+		t.Fatalf("idle timeout after `set 0` = %s, want 0 (never)", got)
+	}
+
+	out.Reset()
+	if err := runConfigSet(&out, "daemon.idle_timeout", "2h"); err != nil {
+		t.Fatalf("set 2h: %v", err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := runConfigGet(&out, &errOut, "daemon.idle_timeout"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out.String()) != "2h" || errOut.Len() != 0 {
+		t.Fatalf("get after set = %q / %q, want 2h with no default note", out.String(), errOut.String())
+	}
+
+	out.Reset()
+	if err := runConfigUnset(&out, "daemon.idle_timeout"); err != nil {
+		t.Fatalf("unset: %v", err)
+	}
+	cfg, _ = config.Load()
+	if got := cfg.Daemon.ResolvedIdleTimeout(); got != config.DefaultIdleTimeout {
+		t.Fatalf("idle timeout after unset = %s, want the default", got)
+	}
+}
+
+func TestConfigSetRefusesBadInput(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var out bytes.Buffer
+
+	if err := runConfigSet(&out, "daemon.idle_timout", "1h"); err == nil || !strings.Contains(err.Error(), "unknown setting") {
+		t.Errorf("a misspelled key was accepted: %v", err)
+	}
+	if err := runConfigSet(&out, "daemon.idle_timeout", "soon"); err == nil {
+		t.Error("an unparsable duration was accepted")
+	}
+	if _, err := os.Stat(config.Path()); !os.IsNotExist(err) {
+		t.Errorf("a refused set still wrote %s", config.Path())
+	}
+
+	// A known map accepts any key below it.
+	if err := runConfigSet(&out, "services.9000", "php-fpm"); err != nil {
+		t.Fatalf("set services.9000: %v", err)
+	}
+	cfg, warnings := config.Load()
+	if len(warnings) > 0 || cfg.Services[9000] != "php-fpm" {
+		t.Fatalf("services = %v, warnings %v", cfg.Services, warnings)
 	}
 }

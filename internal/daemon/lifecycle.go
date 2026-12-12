@@ -119,6 +119,8 @@ var (
 	startHooks      []func(*Runtime)
 	shutdownHooks   []func(graceful bool)
 	disconnectHooks []func(conn uint64)
+	activityHooks   = map[uint64]func() bool{}
+	nextActivityID  uint64
 	extraCaps       = map[string]bool{}
 )
 
@@ -174,6 +176,44 @@ func runDisconnectHooks(conn uint64) {
 	for _, f := range hooks {
 		f(conn)
 	}
+}
+
+// KeepAwakeWhile registers a callback the idle watchdog asks on every tick:
+// while it returns true the daemon counts as busy and daemon.idle_timeout does
+// not run down. It is how an extension package holds the daemon up for work
+// that outlives any client connection — internal/share uses it so a live
+// share is not torn down because nobody has called the daemon for a while.
+// Whatever owns that work also owns when it ends: the daemon only asks.
+//
+// It runs on the watchdog's goroutine. Keep it cheap and never block. The
+// returned func removes the callback again.
+func KeepAwakeWhile(f func() bool) (remove func()) {
+	hooksMu.Lock()
+	defer hooksMu.Unlock()
+	nextActivityID++
+	id := nextActivityID
+	activityHooks[id] = f
+	return func() {
+		hooksMu.Lock()
+		delete(activityHooks, id)
+		hooksMu.Unlock()
+	}
+}
+
+// heldAwake reports whether any KeepAwakeWhile callback says there is work.
+func heldAwake() bool {
+	hooksMu.Lock()
+	hooks := make([]func() bool, 0, len(activityHooks))
+	for _, f := range activityHooks {
+		hooks = append(hooks, f)
+	}
+	hooksMu.Unlock()
+	for _, f := range hooks {
+		if f() {
+			return true
+		}
+	}
+	return false
 }
 
 // OnShutdown registers a callback run as the daemon stops. graceful is false

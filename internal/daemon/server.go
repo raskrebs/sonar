@@ -41,7 +41,8 @@ type Options struct {
 	// BinaryPath is the executable clients should re-exec to autostart us.
 	BinaryPath string
 	// IdleTimeout stops the daemon after this long with no clients, no
-	// subscribers and no keepalive. Zero disables it.
+	// subscribers, no keepalive and nothing holding it awake (KeepAwakeWhile).
+	// Zero disables it.
 	IdleTimeout time.Duration
 	// StatsInterval is the cadence of the scanner's stats-only tick
 	// (`daemon.stats_interval`). Zero means scanner.StatsInterval. Ignored
@@ -652,8 +653,10 @@ func (s *Server) recountKeepalive() {
 }
 
 // watchIdle stops the daemon once it has been idle for IdleTimeout. A
-// keepalive client or any subscriber counts as activity, so the desktop app
-// keeps the daemon alive simply by staying connected.
+// keepalive client, any subscriber, or a KeepAwakeWhile callback that reports
+// work (a live share) counts as activity, so the desktop app keeps the daemon
+// alive simply by staying connected and a share stays up for as long as the
+// relay keeps it.
 func (s *Server) watchIdle(ctx context.Context) {
 	if s.opts.IdleTimeout <= 0 {
 		return
@@ -674,7 +677,7 @@ func (s *Server) watchIdle(ctx context.Context) {
 		case <-s.stopping:
 			return
 		case <-t.C:
-			if s.keepalives.Load() > 0 || s.Subscribers() > 0 {
+			if s.keepalives.Load() > 0 || s.Subscribers() > 0 || heldAwake() {
 				s.touch()
 				continue
 			}
