@@ -47,10 +47,11 @@ var (
 	shareStop    bool
 	shareList    bool
 	shareJSON    bool
+	shareCheck   bool
 )
 
 var shareCmd = &cobra.Command{
-	Use:   "share [port]",
+	Use:   "share [port | project]",
 	Short: "Make a local service reachable from somewhere else",
 	Long: "Publishes a service running on this machine at a URL you can send someone.\n\n" +
 		"The reach is always explicit — there is no default:\n" +
@@ -59,6 +60,10 @@ var shareCmd = &cobra.Command{
 		"A public share needs a sonar account. If this machine is not signed in,\n" +
 		"sonar starts the sign-in here and finishes the share afterwards; it works\n" +
 		"over SSH, and there is no separate login command.\n\n" +
+		"Name a project instead of a port to share all of it behind one address:\n" +
+		"the share_routes in its sonar.yaml decide which path goes to which\n" +
+		"service, and services with no route stay private. --check runs the\n" +
+		"same checks without sharing anything.\n\n" +
 		"The daemon holds the share, so this command prints the URL and exits.\n" +
 		"The share ends when the service stops, or when the TTL runs out.",
 	Args: cobra.MaximumNArgs(1),
@@ -87,6 +92,8 @@ func init() {
 	shareCmd.Flags().BoolVar(&shareList, "list", false,
 		"List the shares this machine is holding")
 	shareCmd.Flags().BoolVar(&shareJSON, "json", false, "Output JSON")
+	shareCmd.Flags().BoolVar(&shareCheck, "check", false,
+		"Check a project's share_routes and services without sharing anything")
 	rootCmd.AddCommand(shareCmd)
 }
 
@@ -101,11 +108,17 @@ func runShare(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(args) == 0 {
-		return errors.New("which port? try `sonar share 3000 --public`")
+		return errors.New("which port or project? try `sonar share 3000 --public` or `sonar share myapp --public`")
 	}
 	port, err := strconv.Atoi(args[0])
-	if err != nil || port < 1 || port > 65535 {
+	if err != nil {
+		return shareProjectRun(ctx, args[0])
+	}
+	if port < 1 || port > 65535 {
 		return fmt.Errorf("%q is not a port", args[0])
+	}
+	if shareCheck {
+		return errors.New("--check is for a project: `sonar share <project> --check`")
 	}
 
 	reach, err := reachFrom()
@@ -383,11 +396,22 @@ func shareListRun(ctx context.Context) error {
 		if s.StatusReason != "" {
 			status += " — " + s.StatusReason
 		}
+		target := fmt.Sprintf("localhost:%d", s.TargetPort)
+		if len(s.Routes) > 0 && s.TargetGroup != nil {
+			target = *s.TargetGroup
+		}
 		fmt.Printf("%s %s %s  %s\n",
 			display.BoldCyan(s.URL),
 			display.Dim("->"),
-			fmt.Sprintf("localhost:%d", s.TargetPort),
+			target,
 			display.Dim(status))
+		for _, r := range s.Routes {
+			strip := ""
+			if r.Strip {
+				strip = display.Dim(" (prefix stripped)")
+			}
+			fmt.Printf("    %-8s %s %s :%d%s\n", r.Prefix, display.Dim("→"), r.Service, r.Port, strip)
+		}
 	}
 	return nil
 }
@@ -501,18 +525,37 @@ func printShare(s state.Share, port int) {
 }
 
 func expiryLine(s state.Share) string {
+	// A project share lives as long as its entry route's service: the "/"
+	// route, or the first one. A stopped service behind another route only
+	// makes that route answer that it is not running.
+	what := "the service stops"
+	if entry := entryRoute(s.Routes); entry != "" {
+		what = entry + " stops"
+	}
 	if s.ExpiresAt == nil || *s.ExpiresAt == "" {
-		return "It ends when the service stops."
+		return "It ends when " + what + "."
 	}
 	at, err := time.Parse(time.RFC3339, *s.ExpiresAt)
 	if err != nil {
-		return "It ends when the service stops."
+		return "It ends when " + what + "."
 	}
 	left := time.Until(at).Round(time.Minute)
 	if left <= 0 {
-		return "It ends when the service stops."
+		return "It ends when " + what + "."
 	}
-	return fmt.Sprintf("It ends when the service stops, or in %s.", humanDuration(left))
+	return fmt.Sprintf("It ends when %s, or in %s.", what, humanDuration(left))
+}
+
+func entryRoute(rs []state.ShareRoute) string {
+	for _, r := range rs {
+		if r.Prefix == "/" {
+			return r.Service
+		}
+	}
+	if len(rs) > 0 {
+		return rs[0].Service
+	}
+	return ""
 }
 
 func humanDuration(d time.Duration) string {
@@ -572,3 +615,102 @@ func shareIn(err error) *state.Share {
 //
 // It is a variable so a test can be both a terminal and not one.
 var stdinIsTerminal = func() bool { return isatty.IsTerminal(os.Stdin.Fd()) }
+
+// shareProjectRun shares a whole project, or with --check only checks it.
+func shareProjectRun(ctx context.Context, project string) error {
+	params := rpc.ShareCreateParams{Group: &project, Check: shareCheck, Replace: shareReplace}
+	if !shareCheck {
+		reach, err := reachFrom()
+		if err != nil {
+			return err
+		}
+		params.Reach = reach
+	}
+	ttl, err := ttlFrom(shareTTL)
+	if err != nil {
+		return err
+	}
+	if ttl != "" {
+		params.TTL = &ttl
+	}
+
+	c, err := shareDaemon(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	res, err := shareCreate(ctx, c, params)
+	if err != nil {
+		return err
+	}
+	if shareJSON {
+		printJSON(res)
+		if !res.OK && !shareCheck {
+			return errSilent
+		}
+		return nil
+	}
+	failed := printChecks(res.Checks)
+	switch {
+	case shareCheck && failed > 0:
+		fmt.Printf("\n  %s\n\n", display.Red(fmt.Sprintf("Not ready to share: %d %s.", failed, pluralWord(failed, "problem"))))
+		return errSilent
+	case shareCheck:
+		fmt.Printf("\n  %s\n\n", display.Green("Ready to share."))
+		return nil
+	case failed > 0 || res.Share.ID == "":
+		fmt.Printf("\n  %s\n\n", display.Red(fmt.Sprintf("Not shared. Fix %d %s and run again.", failed, pluralWord(failed, "problem"))))
+		return errSilent
+	}
+	printProjectShare(res.Share, project)
+	printNotes(res.Notes)
+	return nil
+}
+
+// printChecks prints a project share's checks and returns how many failed.
+func printChecks(checks []rpc.ShareCheck) int {
+	if len(checks) == 0 {
+		return 0
+	}
+	fmt.Println()
+	failed := 0
+	for _, c := range checks {
+		mark := display.Green("✓")
+		if !c.OK {
+			mark = display.Red("✗")
+			failed++
+		}
+		fmt.Printf("  %s %s\n", mark, c.Text)
+		if !c.OK && c.Hint != "" {
+			for _, line := range strings.Split(c.Hint, "\n") {
+				fmt.Printf("      %s\n", display.Dim(line))
+			}
+		}
+	}
+	return failed
+}
+
+func printProjectShare(s state.Share, project string) {
+	fmt.Println()
+	fmt.Printf("  %s\n", display.BoldCyan(s.URL))
+	for _, r := range s.Routes {
+		strip := ""
+		if r.Strip {
+			strip = display.Dim(" (prefix stripped)")
+		}
+		fmt.Printf("    %-8s %s %s%s\n", r.Prefix, display.Dim("→"),
+			display.Bold(fmt.Sprintf("%s :%d", r.Service, r.Port)), strip)
+	}
+	fmt.Println()
+	fmt.Println(display.Dim("  Anyone with this link can reach these routes while the share is live."))
+	fmt.Println(display.Dim("  Every other service of the project stays private."))
+	fmt.Println(display.Dim("  " + expiryLine(s)))
+	if s.Status == "connecting" {
+		fmt.Println()
+		fmt.Println(display.Yellow("  Still connecting — the link will start working in a moment."))
+	}
+	fmt.Println()
+	fmt.Printf("  %s\n", display.Dim(fmt.Sprintf("sonar share %s --stop   to end it", project)))
+	fmt.Println()
+}

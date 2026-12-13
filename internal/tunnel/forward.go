@@ -44,11 +44,26 @@ func (c *client) forward(ctx context.Context, stream *yamux.Stream) {
 		entry.Path = req.URL.RequestURI()
 	}
 
+	rt, ok, problem := c.pick(req)
+	switch {
+	case problem != "":
+		writeStatus(stream, http.StatusBadRequest, "This path is not routed: "+problem+".\n")
+		entry.Status = http.StatusBadRequest
+		c.logRequest(entry, started)
+		return
+	case !ok:
+		writeStatus(stream, http.StatusNotFound, "No route of this share covers this path.\n")
+		entry.Status = http.StatusNotFound
+		c.logRequest(entry, started)
+		return
+	}
+	entry.Service = rt.Service
+
 	dialer := &net.Dialer{Timeout: c.cfg.DialTimeout}
-	local, err := dialer.DialContext(ctx, "tcp", c.local)
+	local, err := dialer.DialContext(ctx, "tcp", rt.addr)
 	if err != nil {
-		c.log.Warn("the shared app did not answer", "addr", c.local, "err", err)
-		writeGatewayError(stream, c.local)
+		c.log.Warn("the shared app did not answer", "addr", rt.addr, "err", err)
+		writeGatewayError(stream, rt.addr)
 		entry.Err = err
 		c.logRequest(entry, started)
 		return
@@ -56,7 +71,10 @@ func (c *client) forward(ctx context.Context, stream *yamux.Stream) {
 
 	upgrade := isUpgrade(req)
 	entry.Upgrade = upgrade
-	c.rewrite(req)
+	if rt.Strip {
+		strip(req, rt.Prefix)
+	}
+	c.rewrite(req, rt.addr)
 	if !upgrade {
 		// One exchange per connection, so the app closes when it is done and
 		// the copy below ends on its own.
@@ -84,11 +102,18 @@ func (c *client) forward(ctx context.Context, stream *yamux.Stream) {
 			err = bw.Flush()
 		}
 		if err == nil {
-			// Whatever follows the request on this stream belongs to the app.
-			// For an ordinary request that is nothing, and this blocks until
-			// the relay closes the stream — which is its way of saying the
-			// exchange is over, however it ended.
-			_, err = io.Copy(local, br)
+			// After an upgrade, whatever follows the request on this stream
+			// belongs to the app. For an ordinary request it belongs to
+			// nobody: one stream carries one exchange, and bytes after the
+			// request would be a second request that skipped routing. They
+			// are read and dropped. Either way this blocks until the relay
+			// closes the stream — its way of saying the exchange is over,
+			// however it ended.
+			if upgrade {
+				_, err = io.Copy(local, br)
+			} else {
+				_, err = io.Copy(io.Discard, br)
+			}
 		}
 		if err != nil {
 			c.log.Debug("the request stream ended", "err", err)
@@ -125,7 +150,7 @@ func (c *client) logRequest(entry RequestLog, started time.Time) {
 //
 // The X-Forwarded-* values the relay set are authoritative and are left alone;
 // these are only filled in when a relay did not set them.
-func (c *client) rewrite(req *http.Request) {
+func (c *client) rewrite(req *http.Request, addr string) {
 	if req.Header.Get("X-Forwarded-Host") == "" && req.Host != "" {
 		req.Header.Set("X-Forwarded-Host", req.Host)
 	}
@@ -133,10 +158,10 @@ func (c *client) rewrite(req *http.Request) {
 		// A share is only reachable over TLS from outside.
 		req.Header.Set("X-Forwarded-Proto", "https")
 	}
-	req.Host = c.local
+	req.Host = addr
 	if req.URL != nil {
 		req.URL.Scheme = "http"
-		req.URL.Host = c.local
+		req.URL.Host = addr
 	}
 	// Without this, Request.Write invents a Go user agent for a request that
 	// deliberately had none.

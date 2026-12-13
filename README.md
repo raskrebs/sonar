@@ -411,6 +411,65 @@ that to the named services, the way `sonar up --only` starts only some; a name
 the file does not declare is an error. `sonar kill -g my-app` stops the ports
 and releases nothing.
 
+### `sonar share`
+
+```sh
+sonar share 3000 --public       # one port, one URL
+sonar share notes --check       # is the project ready? publishes nothing
+sonar share notes --public      # the whole project, one URL, path-routed
+sonar share --list
+sonar share notes --stop
+```
+
+A port share forwards everything at its URL to that one port. A project share
+gives the project one URL and routes each request by path, on this machine, to
+the services its `sonar.yaml` lists under `share_routes`. The relay only ever
+sees one share; it cannot pick a different service, and nothing is reachable
+that the file does not name.
+
+```yaml
+share_routes:
+  /: web                                # the entry route
+  /api: api                             # /api, /api/... → api, path unchanged
+  /legacy: {service: old, strip: true}  # /legacy/x → old sees /x
+services:
+  - name: db        # no route: never reachable through the share
+    port: auto
+  - name: api
+    port: auto
+    env:
+      PUBLIC_URL: ${public_url}
+  - name: web
+    port: auto
+    env:
+      API_URL: ${api.url}               # server-side calls stay on localhost
+```
+
+How a request is routed:
+
+- The longest prefix wins, on whole segments: `/api` takes `/api` and
+  `/api/x`, never `/apix`. A path no route covers is a 404 from sonar.
+- A path that could be read two ways is refused with a 400 before any
+  service sees it: `.` or `..` segments, `//`, an encoded `/` or `\`.
+- Every request on a connection is routed on its own, and only WebSocket
+  upgrades keep the connection open to one service.
+- `strip: true` removes the prefix and sends `X-Forwarded-Prefix`; the
+  service must then build its links from that or be told its root path.
+
+`${public_url}` is the share URL while the project is shared and the entry
+route's local URL otherwise. It is read when a service starts, so a service
+started before the share keeps the old value; `sonar share` names those and
+the command that restarts them. What the app needs to do is the same on every
+stack: the browser uses relative paths (`/api/...`), server-side code uses
+`${svc.url}`, and anything that needs a full address (OAuth callbacks, emailed
+links, CORS) reads `${public_url}`. Do not trust "the request came from
+localhost": through a share, every visitor does.
+
+`--check` runs every check `--public` would and prints them: the file is
+valid, each routed service is running and answers plain HTTP, which services
+stay private, which read `${public_url}`. It exits non-zero when one fails,
+and so does `--public`, without publishing anything.
+
 ### `sonar groups` and `sonar init`
 
 ```sh

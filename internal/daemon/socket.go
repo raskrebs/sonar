@@ -86,8 +86,21 @@ func configDirFrom(getenv func(string) string, home func() (string, error)) stri
 	return filepath.Join(dir, ".config", "sonar")
 }
 
-// LogPath is the daemon's rotated log file.
-func LogPath() string { return filepath.Join(ConfigDir(), "daemon.log") }
+// LogPath is the daemon's rotated log file. A daemon on a socket of its own
+// ($SONAR_SOCKET outside the default directory, as a dev build or a test runs
+// one) logs beside that socket, so two daemons on one machine never write
+// into one file.
+func LogPath() string {
+	return logPathFrom(os.Getenv, os.UserHomeDir, runtime.GOOS)
+}
+
+func logPathFrom(getenv func(string) string, home func() (string, error), goos string) string {
+	if s := getenv("SONAR_SOCKET"); s != "" && !strings.HasPrefix(s, `\\`) &&
+		filepath.Dir(s) != "." && !ownsSocketDir(s, getenv, home, goos) {
+		return filepath.Join(filepath.Dir(s), "daemon.log")
+	}
+	return filepath.Join(configDirFrom(getenv, home), "daemon.log")
+}
 
 // LockPath is the single-instance lock. It sits beside the socket so that a
 // socket on a per-boot tmpfs takes its lock with it.

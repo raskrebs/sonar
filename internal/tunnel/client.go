@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -83,6 +82,10 @@ type Config struct {
 	// LocalHost is what to dial it on. Empty means "localhost", which covers
 	// the dev server that bound ::1 and the one that bound 127.0.0.1.
 	LocalHost string
+	// Routes, when set, shares a whole project: each request goes to the
+	// route with the longest matching prefix, and LocalPort is ignored. The
+	// share's liveness follows the "/" route, or the shortest prefix.
+	Routes []Route
 	// Client is what to call this daemon in hello. Logged by the relay.
 	Client string
 	// OnStatus, when set, is called on every state change, from the run
@@ -127,6 +130,11 @@ type RequestLog struct {
 	// a 500: the daemon splices bytes and never parses the response, so the
 	// status is the relay's to log and not this side's.
 	Err error
+	// Service is the route the exchange went to, in a share with routes.
+	Service string
+	// Status is set only when the gateway answered itself, refusing the
+	// path (400) or finding no route for it (404).
+	Status int
 }
 
 const (
@@ -160,10 +168,16 @@ func Run(ctx context.Context, cfg Config) error {
 }
 
 type client struct {
-	cfg   Config
-	url   string
+	cfg Config
+	url string
+	// local is the entry route's address: what liveness watches.
 	local string
-	log   *slog.Logger
+	// routes is longest prefix first. A plain share has one route, "/".
+	routes []route
+	// grouped is a share with declared routes, where paths are checked
+	// before routing.
+	grouped bool
+	log     *slog.Logger
 	// wg covers the per-request goroutines, so Run does not return while a
 	// request is still being forwarded.
 	wg sync.WaitGroup
@@ -173,7 +187,7 @@ func newClient(cfg Config) (*client, error) {
 	if strings.TrimSpace(cfg.Key) == "" {
 		return nil, errors.New("tunnel: a key is required")
 	}
-	if cfg.LocalPort < 1 || cfg.LocalPort > 65535 {
+	if len(cfg.Routes) == 0 && (cfg.LocalPort < 1 || cfg.LocalPort > 65535) {
 		return nil, fmt.Errorf("tunnel: %d is not a port", cfg.LocalPort)
 	}
 	u, err := ControlURL(cfg.RelayURL)
@@ -213,11 +227,21 @@ func newClient(cfg Config) (*client, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	in := cfg.Routes
+	if len(in) == 0 {
+		in = []Route{{Prefix: "/", Port: cfg.LocalPort}}
+	}
+	routes, err := buildRoutes(cfg.LocalHost, in)
+	if err != nil {
+		return nil, err
+	}
 	return &client{
-		cfg:   cfg,
-		url:   u,
-		local: net.JoinHostPort(cfg.LocalHost, fmt.Sprint(cfg.LocalPort)),
-		log:   cfg.Logger,
+		cfg:     cfg,
+		url:     u,
+		local:   entryRoute(routes).addr,
+		routes:  routes,
+		grouped: len(cfg.Routes) > 0,
+		log:     cfg.Logger,
 	}, nil
 }
 

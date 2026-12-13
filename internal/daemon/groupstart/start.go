@@ -220,8 +220,9 @@ func start(ctx context.Context, rt *daemon.Runtime, cfg *groups.Config, group st
 	}
 	// Expanded after splitting, so a value can never change how the command
 	// splits into arguments.
+	public := book.publicURL(svc, ports)
 	for i := range argv {
-		argv[i] = groups.Expand(argv[i], svc.Name, ports)
+		argv[i] = groups.ExpandPublicURL(groups.Expand(argv[i], svc.Name, ports), public)
 	}
 	cwd, err := runsreg.CheckCwd(cfg.ServiceDir(svc), p.AllowOutsideHome)
 	if err != nil {
@@ -231,7 +232,7 @@ func start(ctx context.Context, rt *daemon.Runtime, cfg *groups.Config, group st
 	return runsreg.Spawn(ctx, rt, spawn.Request{
 		Argv:     argv,
 		Cwd:      cwd,
-		Env:      serviceEnv(p.Env, svc, port, ports),
+		Env:      serviceEnv(p.Env, svc, port, ports, public),
 		Group:    group,
 		Name:     svc.Name,
 		PortHint: port,
@@ -244,12 +245,12 @@ func start(ctx context.Context, rt *daemon.Runtime, cfg *groups.Config, group st
 // PORT for a service with a port, and the service's own `env:` with its
 // references expanded. SONAR_PORT and the other run variables are added by
 // spawn on top of all of it.
-func serviceEnv(caller map[string]string, svc groups.Service, port int, ports map[string]int) []string {
+func serviceEnv(caller map[string]string, svc groups.Service, port int, ports map[string]int, public string) []string {
 	over := make(map[string]string, len(caller)+len(svc.Env)+1)
 	for k, v := range caller {
 		over[k] = v
 	}
-	for k, v := range serviceVars(svc, port, ports) {
+	for k, v := range serviceVars(svc, port, ports, public) {
 		over[k] = v
 	}
 	return layer(os.Environ(), over)
@@ -259,15 +260,35 @@ func serviceEnv(caller map[string]string, svc groups.Service, port int, ports ma
 // file: PORT for a service with a port, and its own `env:` with every
 // reference expanded. It is what `groups.env` reports, so what a caller reads
 // there is byte for byte what a start would set.
-func serviceVars(svc groups.Service, port int, ports map[string]int) map[string]string {
+func serviceVars(svc groups.Service, port int, ports map[string]int, public string) map[string]string {
 	out := make(map[string]string, len(svc.Env)+1)
 	if port > 0 {
 		out["PORT"] = strconv.Itoa(port)
 	}
 	for k, v := range svc.Env {
-		out[k] = groups.Expand(v, svc.Name, ports)
+		out[k] = groups.ExpandPublicURL(groups.Expand(v, svc.Name, ports), public)
 	}
 	return out
+}
+
+// publicURL is what `${public_url}` means for a service starting now: the
+// live share's URL when this daemon is sharing the project, else the entry
+// route's own local URL. Empty for a service that does not use it.
+func (b *addressBook) publicURL(svc groups.Service, ports map[string]int) string {
+	if !groups.ServiceUsesPublicURL(svc) {
+		return ""
+	}
+	if url, ok := groups.LivePublicURL(b.group); ok {
+		return url
+	}
+	entry, ok := b.cfg.ShareRoutes.Entry()
+	if !ok {
+		return ""
+	}
+	if port := ports[entry.Service]; port > 0 {
+		return groups.URL(port)
+	}
+	return ""
 }
 
 // layer returns base with every key in over replaced or added.
@@ -381,6 +402,13 @@ func (b *addressBook) forService(svc groups.Service) (map[string]int, error) {
 	}
 	if svc.HasPort() {
 		names = append(names, svc.Name)
+	}
+	if groups.ServiceUsesPublicURL(svc) {
+		// The fallback for ${public_url} is the entry route's own URL, so
+		// its port is needed even when nothing names it directly.
+		if entry, ok := b.cfg.ShareRoutes.Entry(); ok {
+			names = append(names, entry.Service)
+		}
 	}
 	out := make(map[string]int, len(names))
 	for _, name := range names {
