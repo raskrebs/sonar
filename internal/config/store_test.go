@@ -93,6 +93,27 @@ func TestApplyRejectsAnInvalidValueAndLeavesTheFileAlone(t *testing.T) {
 	}
 }
 
+// Load drops a bad remote host with a warning; a write must refuse it, or
+// `sonar config set remote.hosts …` saves a host that then never appears.
+func TestApplyRejectsAnInvalidRemoteHost(t *testing.T) {
+	tempHome(t)
+	bad := map[string]any{"remote": map[string]any{"hosts": []any{
+		map[string]any{"name": "Not A Name", "target": "deploy@example.com"},
+	}}}
+	if _, err := Apply(bad); err == nil {
+		t.Fatal("Apply accepted a remote host with an invalid name")
+	}
+	if _, err := os.Stat(Path()); !os.IsNotExist(err) {
+		t.Errorf("a refused write still created %s", Path())
+	}
+	good := map[string]any{"remote": map[string]any{"hosts": []any{
+		map[string]any{"name": "hetzner", "target": "deploy@example.com"},
+	}}}
+	if _, err := Apply(good); err != nil {
+		t.Fatalf("Apply refused a valid remote host: %v", err)
+	}
+}
+
 func TestNumericKeysSurviveARoundTrip(t *testing.T) {
 	tempHome(t)
 	got, err := Apply(map[string]any{"services": map[string]any{"9000": "php-fpm"}})

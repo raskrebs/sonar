@@ -160,3 +160,35 @@ func TestConfigSetRefusesBadInput(t *testing.T) {
 		t.Fatalf("services = %v, warnings %v", cfg.Services, warnings)
 	}
 }
+
+// An explicit null loads like a missing key, so get shows the default rather
+// than "<nil>".
+func TestConfigGetOfANullShowsTheDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Dir(config.Path()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path(), []byte("daemon:\n  idle_timeout: null\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if err := runConfigGet(&out, &errOut, "daemon.idle_timeout"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out.String()) != "30m" {
+		t.Fatalf("get of a null = %q, want the 30m default", out.String())
+	}
+}
+
+func TestConfigSetRemoteSaysToRestart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var out bytes.Buffer
+	if err := runConfigSet(&out, "remote.hosts", "[{name: hetzner, target: deploy@example.com}]"); err != nil {
+		t.Fatalf("set remote.hosts: %v", err)
+	}
+	if !strings.Contains(out.String(), "sonar daemon restart") {
+		t.Errorf("no restart hint for remote.hosts: %q", out.String())
+	}
+}

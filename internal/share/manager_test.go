@@ -224,6 +224,30 @@ func TestActiveFollowsTheLiveShares(t *testing.T) {
 	}
 }
 
+// A share the relay cannot be reached about never hears that it ended, so its
+// own expiry is what lets the daemon idle out again.
+func TestAShareThatOutlivedItsExpiryDoesNotHoldTheDaemon(t *testing.T) {
+	e := newEnv(t)
+	share, _, err := e.m.Create(context.Background(), committedSnapshot(3000, "acme", "", "web"), createParams(3000, ReachPublic))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if share.ExpiresAt == nil {
+		t.Fatal("the relay gave the share no expiry")
+	}
+	if !e.m.Active() {
+		t.Fatal("a share inside its expiry does not count as active")
+	}
+	at, err := time.Parse(time.RFC3339, *share.ExpiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.m.now = func() time.Time { return at.Add(time.Second) }
+	if e.m.Active() {
+		t.Fatal("a share past its expiry still holds the daemon awake")
+	}
+}
+
 func TestExtendKeepsTheURLAndMovesTheExpiry(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

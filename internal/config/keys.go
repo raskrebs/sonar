@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 )
 
 // This file backs `sonar config get|set|unset`: dotted keys such as
@@ -91,16 +92,36 @@ func Patch(path []string, value any) map[string]any {
 // Defaults is what a setting means when the file does not set it, for the
 // settings whose default is a plain value worth printing.
 var Defaults = map[string]string{
-	"daemon.idle_timeout":   "30m",
+	"daemon.idle_timeout":   shortDuration(DefaultIdleTimeout),
 	"daemon.log_level":      "info",
-	"daemon.stats_interval": DefaultStatsInterval.String(),
-	"daemon.scan_interval":  DefaultScanInterval.String(),
-	"claims.ttl":            "24h",
+	"daemon.stats_interval": shortDuration(DefaultStatsInterval),
+	"daemon.scan_interval":  shortDuration(DefaultScanInterval),
+	"claims.ttl":            shortDuration(DefaultClaimTTL),
 	"share.relay":           DefaultRelay,
+}
+
+// shortDuration prints a duration the way the config file spells one: "30m"
+// and "24h" rather than Go's "30m0s" and "24h0m0s".
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // ReadAtStartup reports whether the daemon only reads key when it starts, so
 // a change needs `sonar daemon restart`.
 func ReadAtStartup(path []string) bool {
-	return len(path) > 0 && (path[0] == "daemon" || path[0] == "claims" || path[0] == "share")
+	if len(path) == 0 {
+		return false
+	}
+	switch path[0] {
+	case "daemon", "claims", "share", "remote":
+		return true
+	}
+	return false
 }

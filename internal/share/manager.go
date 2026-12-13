@@ -395,15 +395,34 @@ func (m *Manager) List() []state.Share {
 // idle watchdog asks it (see handlers.go): a share keeps the daemon up, and
 // the relay — which ends a share at its expiry or on `share.stop` — is what
 // decides how long that is.
+//
+// A share past the expiry the relay gave it does not count, even if it still
+// looks live here. The tunnel reconnects without end, so a share whose relay
+// cannot be reached sits in `connecting` and never hears that it is over;
+// without the expiry check a machine that went offline with a share open
+// would keep its daemon up forever.
 func (m *Manager) Active() bool {
+	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, l := range m.shares {
-		if isLive(l.snapshot().Status) {
+		snap := l.snapshot()
+		if isLive(snap.Status) && !expired(snap, now) {
 			return true
 		}
 	}
 	return false
+}
+
+// expired reports whether the relay's expiry for a share has passed. A share
+// with no expiry, or one this build cannot read, is not expired: the relay
+// always sends one, so that only happens before the first answer.
+func expired(s state.Share, now time.Time) bool {
+	if s.ExpiresAt == nil || *s.ExpiresAt == "" {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, *s.ExpiresAt)
+	return err == nil && !now.Before(at)
 }
 
 // Extend is `share.extend`: a new expiry, and the same URL.
