@@ -1017,11 +1017,30 @@ type ShareCreateParams struct {
 	TTL        *string  `json:"ttl,omitempty"`
 	ListenPort *int     `json:"listen_port,omitempty"`
 	Replace    bool     `json:"replace,omitempty"`
+	// Group shares a whole project instead of Target: the group's
+	// share_routes decide which path goes to which service, behind one
+	// address.
+	Group *string `json:"group,omitempty"`
+	// Check runs the checks a group share makes and reports them, without
+	// sharing anything. Only with Group.
+	Check bool `json:"check,omitempty"`
+}
+
+// ShareCheck is one line of a group share's checks: a fact about the project
+// as it is right now, read from its sonar.yaml and from its services' own
+// answers.
+type ShareCheck struct {
+	OK   bool   `json:"ok"`
+	Text string `json:"text"`
+	Hint string `json:"hint,omitempty"`
 }
 
 type ShareCreateResult struct {
 	MutationResult
 	Share state.Share `json:"share"`
+	// Checks are what a group share checked before going live, or, with
+	// check set, instead of going live. OK is false when any failed.
+	Checks []ShareCheck `json:"checks,omitempty"`
 	// Notes are sentences worth putting in front of the person who ran this,
 	// about the share that was just made. Never failures — a failure is an
 	// error — and never more than a line each.

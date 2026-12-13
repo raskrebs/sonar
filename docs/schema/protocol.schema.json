@@ -3995,6 +3995,12 @@
         },
         "bytes_out": {
           "type": "integer"
+        },
+        "routes": {
+          "items": {
+            "$ref": "#/definitions/ShareRoute"
+          },
+          "type": "array"
         }
       },
       "type": "object",
@@ -4018,6 +4024,24 @@
         "bytes_out"
       ]
     },
+    "ShareCheck": {
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "ok",
+        "text"
+      ]
+    },
     "ShareCreateParams": {
       "properties": {
         "target": {
@@ -4037,6 +4061,12 @@
           "type": "integer"
         },
         "replace": {
+          "type": "boolean"
+        },
+        "group": {
+          "type": "string"
+        },
+        "check": {
           "type": "boolean"
         }
       },
@@ -4059,6 +4089,12 @@
         },
         "share": {
           "$ref": "#/definitions/Share"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/definitions/ShareCheck"
+          },
+          "type": "array"
         },
         "notes": {
           "items": {
@@ -4140,6 +4176,29 @@
       "type": "object",
       "required": [
         "lines"
+      ]
+    },
+    "ShareRoute": {
+      "properties": {
+        "prefix": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "strip": {
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "prefix",
+        "service",
+        "port",
+        "strip"
       ]
     },
     "ShareStopParams": {

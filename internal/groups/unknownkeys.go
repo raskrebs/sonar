@@ -11,7 +11,7 @@ import (
 
 // knownConfigKeys and knownServiceKeys are every key a sonar.yaml may hold.
 var (
-	knownConfigKeys  = []string{"name", "services", "ports", "worktree_ports"}
+	knownConfigKeys  = []string{"name", "services", "ports", "worktree_ports", "share_routes"}
 	knownServiceKeys = []string{"name", "cmd", "cwd", "port", "health", "description", "icon", "color", "depends_on", "env"}
 )
 

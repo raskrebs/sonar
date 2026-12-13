@@ -50,7 +50,7 @@ func handleGroupsEnv(_ context.Context, req *daemon.Request) (any, error) {
 			Name:   svc.Name,
 			Port:   port,
 			Source: book.sources[svc.Name],
-			Env:    serviceVars(svc, port, ports),
+			Env:    serviceVars(svc, port, ports, book.publicURL(svc, ports)),
 		}
 		if port > 0 {
 			row.URL = groups.URL(port)

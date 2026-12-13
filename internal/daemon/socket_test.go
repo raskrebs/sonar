@@ -106,3 +106,28 @@ func TestLockPathFollowsSocket(t *testing.T) {
 		t.Errorf("lockPathFor(named pipe) = %q, want %q", got, want)
 	}
 }
+
+func TestLogPathFollowsAnOwnSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a named pipe has no directory to log beside")
+	}
+	home := func() (string, error) { return "/home/u", nil }
+	env := func(vars map[string]string) func(string) string {
+		return func(k string) string { return vars[k] }
+	}
+	cases := []struct {
+		vars map[string]string
+		want string
+	}{
+		{map[string]string{}, "/home/u/.config/sonar/daemon.log"},
+		{map[string]string{"SONAR_SOCKET": "/home/u/.sonar-dev/daemon.sock"}, "/home/u/.sonar-dev/daemon.log"},
+		// The default socket named explicitly, as autostart does, keeps the default log.
+		{map[string]string{"SONAR_SOCKET": "/home/u/.config/sonar/daemon.sock"}, "/home/u/.config/sonar/daemon.log"},
+		{map[string]string{"XDG_RUNTIME_DIR": "/run/user/1", "SONAR_SOCKET": "/run/user/1/sonar/daemon.sock"}, "/home/u/.config/sonar/daemon.log"},
+	}
+	for _, c := range cases {
+		if got := logPathFrom(env(c.vars), home, runtime.GOOS); got != c.want {
+			t.Errorf("logPathFrom(%v) = %q, want %q", c.vars, got, c.want)
+		}
+	}
+}

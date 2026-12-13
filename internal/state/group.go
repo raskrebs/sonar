@@ -94,6 +94,18 @@ type Share struct {
 	LastActiveAt *string `json:"last_active_at" jsonschema:"nullable"`
 	Requests     int64   `json:"requests"`
 	BytesOut     int64   `json:"bytes_out"`
+	// Routes is set on a whole-project share: which public path goes to
+	// which service, from the project's share_routes. Empty on a share of
+	// one port.
+	Routes []ShareRoute `json:"routes,omitempty"`
+}
+
+// ShareRoute is one path of a whole-project share.
+type ShareRoute struct {
+	Prefix  string `json:"prefix"`
+	Service string `json:"service"`
+	Port    int    `json:"port"`
+	Strip   bool   `json:"strip"`
 }
 
 // Key is the delta identity: the share id, namespaced by host.

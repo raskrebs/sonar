@@ -351,8 +351,10 @@ func (m *Manager) choose(p rpc.ShareStopParams) ([]*live, error) {
 		l, ok := m.shares[*p.ID]
 		if !ok {
 			// The slug is what a person has in front of them, so accept it too.
+			// So is a project's name, for a whole-project share.
 			for _, candidate := range m.shares {
-				if candidate.slug == *p.ID {
+				if candidate.slug == *p.ID ||
+					(candidate.target.Service == GroupService && candidate.target.Group == *p.ID) {
 					return []*live{candidate}, nil
 				}
 			}
@@ -607,7 +609,12 @@ func (l *live) urlOrSlug() string {
 // record is one forwarded request, for `share.logs`.
 func (l *live) record(entry tunnel.RequestLog) {
 	line := fmt.Sprintf("%s %s %s", entry.At.UTC().Format(time.RFC3339), entry.Method, entry.Path)
+	if entry.Service != "" {
+		line += " → " + entry.Service
+	}
 	switch {
+	case entry.Status != 0:
+		line += fmt.Sprintf(" — answered %d by the gateway", entry.Status)
 	case entry.Err != nil:
 		line += " — the app did not answer: " + entry.Err.Error()
 	case entry.Upgrade:

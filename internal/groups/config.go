@@ -181,6 +181,9 @@ type Config struct {
 	// caller does not name a count (step 5A.7). Nil means the key is absent
 	// and the claims default applies.
 	WorktreePorts *int `yaml:"worktree_ports,omitempty"`
+	// ShareRoutes maps public paths to services for a whole-project share
+	// (`share_routes`). Only a share reads it.
+	ShareRoutes ShareRoutes `yaml:"share_routes,omitempty"`
 
 	Path string `yaml:"-"` // absolute path of the file it was read from
 	Dir  string `yaml:"-"` // directory containing the file
@@ -321,6 +324,8 @@ func (c *Config) validate() []string {
 			}
 		}
 	}
+	problems = append(problems, c.shareRouteProblems()...)
+	problems = append(problems, c.publicURLProblems()...)
 	if cycle := c.findCycle(); len(cycle) > 0 {
 		problems = append(problems, "depends_on has a cycle: "+strings.Join(cycle, " -> "))
 	}

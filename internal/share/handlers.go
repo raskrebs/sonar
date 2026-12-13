@@ -7,6 +7,7 @@ import (
 	"github.com/raskrebs/sonar/internal/config"
 	"github.com/raskrebs/sonar/internal/daemon"
 	"github.com/raskrebs/sonar/internal/daemon/rpc"
+	"github.com/raskrebs/sonar/internal/groups"
 	"github.com/raskrebs/sonar/internal/scanner"
 	"github.com/raskrebs/sonar/internal/session"
 	"github.com/raskrebs/sonar/internal/state"
@@ -65,7 +66,14 @@ func start(rt *daemon.Runtime) {
 	if cfg.Tunnel() != cfg.Relay() {
 		tunnelURL = cfg.Tunnel()
 	}
-	SetManager(New(Options{Logger: rt.Logger, TunnelURL: tunnelURL}))
+	m := New(Options{Logger: rt.Logger, TunnelURL: tunnelURL})
+	SetManager(m)
+	groups.SetPublicURLSource(func(group string) (string, bool) {
+		if cur := Current(); cur != nil {
+			return cur.PublicURL(group)
+		}
+		return "", false
+	})
 	rt.Logger.Debug("sharing ready", "relay", cfg.Relay(), "tunnel", cfg.Tunnel())
 }
 
@@ -127,6 +135,27 @@ func handleCreate(ctx context.Context, req *daemon.Request) (any, error) {
 	snap, err := snapshot(req)
 	if err != nil {
 		return nil, err
+	}
+	if p.Group != nil {
+		share, notes, checks, err := m.CreateGroup(ctx, snap, p)
+		if err != nil {
+			return nil, err
+		}
+		ok := share.ID != ""
+		touched := []string{}
+		if ok {
+			touched = affected(share)
+		}
+		return rpc.ShareCreateResult{
+			MutationResult: rpc.MutationResult{OK: ok, Affected: touched},
+			Share:          share,
+			Notes:          notes,
+			Checks:         checks,
+		}, nil
+	}
+	if p.Check {
+		return nil, rpc.NewError(rpc.CodeInvalidParams, "check needs a project",
+			"`sonar share <project> --check`")
 	}
 	share, notes, err := m.Create(ctx, snap, p)
 	if err != nil {
