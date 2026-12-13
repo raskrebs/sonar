@@ -38,7 +38,8 @@ func IsAlreadyRunning(err error) bool {
 //
 // Unix locks the whole file; Windows locks one byte far past the end of it,
 // because a Windows lock also blocks reads of the range it covers and the pid
-// has to stay readable while the lock is held (see lock_windows.go).
+// has to stay readable while the lock is held (see
+// internal/filelock/filelock_windows.go).
 type Lock struct {
 	path string
 	f    *os.File
