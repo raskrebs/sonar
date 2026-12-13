@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/raskrebs/sonar/internal/filelock"
 )
 
 // This file is the read/modify/write half of the config used by the daemon's
@@ -18,10 +20,49 @@ import (
 //
 // Comments do not survive: the file is re-marshalled from the map. The
 // pre-write copy at <path>.bak is what makes that recoverable.
+//
+// Several processes write the file — the daemon's `config.set`, `sonar remote
+// add`, `sonar config set|unset` — so Apply holds an exclusive lock on
+// <path>.lock from the read to the rename. Without it two writers that start
+// together both read the same old file and the second rename silently drops
+// the first one's change; the rename only keeps the file from being
+// half-written.
 
 // BackupSuffix is appended to the config path for the copy Save keeps of the
 // file it is about to replace.
 const BackupSuffix = ".bak"
+
+// LockSuffix is appended to the config path for the file whose lock
+// serialises writers.
+const LockSuffix = ".lock"
+
+// LockPath is the file Apply and Save lock while they write the config.
+func LockPath() string { return Path() + LockSuffix }
+
+// lock takes the config write lock, waiting while another writer — in this
+// process or another — holds it, and returns the function that releases it.
+//
+// The lock file is left in place after unlocking. Removing it would let a
+// writer that opened the old file before the removal lock an orphaned inode
+// while the next writer locks a fresh one, and both would go ahead.
+func lock() (func(), error) {
+	path := LockPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("creating %s: %w", filepath.Dir(path), err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", path, err)
+	}
+	if err := filelock.Lock(f); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("locking %s: %w", path, err)
+	}
+	return func() {
+		_ = filelock.Unlock(f)
+		_ = f.Close()
+	}, nil
+}
 
 // Map reads the config file into a JSON-safe map. A missing file is an empty
 // map, not an error: there is nothing wrong with never having written one.
@@ -51,7 +92,17 @@ func Map() (map[string]any, error) {
 //
 // The merged config has to parse and validate as a Config; if it does not,
 // nothing is written and the validation messages come back as the error.
+//
+// The whole read-merge-validate-write runs under the config write lock, so
+// concurrent Apply calls from any number of processes each see the previous
+// one's result and none is lost.
 func Apply(patch map[string]any) (map[string]any, error) {
+	unlock, err := lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
 	current, err := Map()
 	if err != nil {
 		return nil, err
@@ -60,7 +111,7 @@ func Apply(patch map[string]any) (map[string]any, error) {
 	if err := validateMap(merged); err != nil {
 		return nil, err
 	}
-	if err := Save(merged); err != nil {
+	if err := save(merged); err != nil {
 		return nil, err
 	}
 	return merged, nil
@@ -69,7 +120,23 @@ func Apply(patch map[string]any) (map[string]any, error) {
 // Save writes m to the config file, copying whatever is there to <path>.bak
 // first. The file is written through a temporary file and renamed, so a crash
 // mid-write cannot leave a half-written config behind.
+//
+// Save replaces the whole file and takes the write lock only around the write
+// itself; to change part of the config, use Apply, which also holds it across
+// the read.
 func Save(m map[string]any) error {
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return save(m)
+}
+
+// save is Save without the lock, for callers that already hold it. The lock is
+// not re-entrant: flock and LockFileEx both treat a second handle in the same
+// process as a separate holder, so taking it again here would deadlock.
+func save(m map[string]any) error {
 	path := Path()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("creating %s: %w", filepath.Dir(path), err)
