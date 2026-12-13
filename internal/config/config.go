@@ -65,7 +65,7 @@ type DesktopConfig struct {
 }
 
 // DefaultIdleTimeout is how long `sonar serve` stays up with no clients, no
-// subscribers and no keepalive connection.
+// subscribers, no keepalive connection and no live share.
 const DefaultIdleTimeout = 30 * time.Minute
 
 // DefaultStatsInterval and MinStatsInterval bound `daemon.stats_interval`, the
@@ -221,8 +221,11 @@ const template = `# sonar configuration
 #   all: false      # include desktop apps by default
 
 # daemon:
-#   # sonar serve stops after this long with no clients, no subscribers and
-#   # no keepalive connection. 0 keeps it running until you stop it.
+#   # sonar serve stops after this long with nothing to do: no clients, no
+#   # subscribers, no keepalive connection and no live share (a share keeps
+#   # it up until the relay ends it). 0 keeps it running until you stop it.
+#   # 'sonar config set daemon.idle_timeout 2h' changes it; restart the daemon
+#   # to apply.
 #   idle_timeout: 30m
 #   # How much the daemon writes to ~/.config/sonar/daemon.log.
 #   log_level: info     # debug | info | warn | error

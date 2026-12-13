@@ -157,7 +157,12 @@ func validateMap(m map[string]any) error {
 	if err := yaml.Unmarshal(body, cfg); err != nil {
 		return fmt.Errorf("the merged config is not valid: %w", err)
 	}
-	if warnings := validate(cfg); len(warnings) > 0 {
+	warnings := validate(cfg)
+	// Load drops a bad remote host with only a warning; a write has to refuse
+	// it instead, or the host is saved and then silently missing.
+	_, hostWarnings := validateHosts(cfg.Remote.Hosts)
+	warnings = append(warnings, hostWarnings...)
+	if len(warnings) > 0 {
 		return fmt.Errorf("%s", strings.Join(warnings, "; "))
 	}
 	return nil

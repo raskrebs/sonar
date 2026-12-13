@@ -657,6 +657,34 @@ func TestKeepaliveDisablesIdleTimeout(t *testing.T) {
 	}
 }
 
+// TestKeepAwakeWhileHoldsOffIdleTimeout is the hook a live share uses: while
+// it reports work the daemon stays up, and once it stops the countdown runs.
+func TestKeepAwakeWhileHoldsOffIdleTimeout(t *testing.T) {
+	var busy atomic.Bool
+	busy.Store(true)
+	remove := KeepAwakeWhile(busy.Load)
+	defer remove()
+
+	srv := New(Options{Socket: "/test/sonar.sock", IdleTimeout: 40 * time.Millisecond,
+		Scanner: scanner.New(scanner.Options{})})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.watchIdle(ctx)
+
+	select {
+	case <-srv.stopping:
+		t.Fatal("the daemon idled out while a KeepAwakeWhile hook reported work")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	busy.Store(false)
+	select {
+	case <-srv.stopping:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the daemon did not stop once the hook stopped reporting work")
+	}
+}
+
 // nextDelta reads until a state.delta notification arrives and decodes it.
 func (c *testClient) nextDelta() state.Delta {
 	c.t.Helper()
