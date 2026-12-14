@@ -4,10 +4,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/raskrebs/sonar/internal/filelock"
 )
 
 // Every Apply writes a different key under the same parent map. Without the
@@ -125,7 +129,7 @@ func TestApplyConcurrentProcessesLoseNothing(t *testing.T) {
 	}
 
 	assertAllKeys(t, procs, perProc)
-	if _, err := os.Stat(filepath.Join(filepath.Dir(Path()), "config.yaml"+LockSuffix)); err != nil {
+	if _, err := os.Stat(lockPath()); err != nil {
 		t.Errorf("lock file: %v", err)
 	}
 }
@@ -153,5 +157,113 @@ func TestApplyLockHelperProcess(t *testing.T) {
 		if _, err := Apply(map[string]any{lockTestParent: map[string]any{lockTestKey(writer, i): i}}); err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
+	}
+}
+
+func TestApplyGivesUpOnAStuckHolder(t *testing.T) {
+	tempHome(t)
+	if _, err := Apply(map[string]any{"list": map[string]any{"sort": "port"}}); err != nil {
+		t.Fatal(err)
+	}
+	old := lockTimeout
+	lockTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { lockTimeout = old })
+
+	// Another handle holds the lock and never lets go, as a stopped
+	// `sonar config set` would.
+	holder, err := os.OpenFile(lockPath(), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if err := filelock.TryLock(holder); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	_, err = Apply(map[string]any{"list": map[string]any{"sort": "pid"}})
+	if err == nil {
+		t.Fatal("Apply succeeded while another writer held the lock")
+	}
+	if !strings.Contains(err.Error(), lockPath()) {
+		t.Errorf("error %q does not name the lock file", err)
+	}
+	if waited := time.Since(start); waited > 5*time.Second {
+		t.Errorf("Apply waited %s, want about %s", waited, lockTimeout)
+	}
+	m, _ := Map()
+	if list, _ := m["list"].(map[string]any); list["sort"] != "port" {
+		t.Errorf("list.sort = %v, want port: nothing should be written without the lock", list["sort"])
+	}
+
+	_ = filelock.Unlock(holder)
+	if _, err := Apply(map[string]any{"list": map[string]any{"sort": "pid"}}); err != nil {
+		t.Fatalf("Apply after the holder let go: %v", err)
+	}
+}
+
+// A lock file left by `sudo sonar config set` is owned by root. It must not
+// make every later write by the user fail.
+func TestApplyWithALockFileItCannotWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not deny the owner on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	tempHome(t)
+	if _, err := Apply(map[string]any{"list": map[string]any{"sort": "port"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lockPath(), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(map[string]any{"list": map[string]any{"sort": "pid"}}); err != nil {
+		t.Fatalf("Apply with a read-only lock file: %v", err)
+	}
+}
+
+func TestWriteTemplateForceKeepsABackup(t *testing.T) {
+	tempHome(t)
+	if _, err := Apply(map[string]any{"list": map[string]any{"sort": "pid"}}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteTemplate(true); err != nil {
+		t.Fatalf("WriteTemplate: %v", err)
+	}
+	bak, err := os.ReadFile(BackupPath())
+	if err != nil {
+		t.Fatalf("no backup after a forced template: %v", err)
+	}
+	if string(bak) != string(before) {
+		t.Errorf("backup = %q, want the replaced config %q", bak, before)
+	}
+}
+
+func TestReplaceWithTemplateMovesTheOldFileAside(t *testing.T) {
+	dir := tempHome(t)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	broken := []byte("list: [unclosed\n")
+	if err := os.WriteFile(Path(), broken, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := ReplaceWithTemplate(".broken-test")
+	if err != nil {
+		t.Fatalf("ReplaceWithTemplate: %v", err)
+	}
+	if moved != Path()+".broken-test" {
+		t.Errorf("moved to %s, want %s", moved, Path()+".broken-test")
+	}
+	if got, _ := os.ReadFile(moved); string(got) != string(broken) {
+		t.Errorf("moved file = %q, want the broken config", got)
+	}
+	if got, _ := os.ReadFile(Path()); string(got) != template {
+		t.Error("config is not the template after ReplaceWithTemplate")
 	}
 }
