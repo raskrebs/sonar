@@ -229,6 +229,9 @@ func start(ctx context.Context, rt *daemon.Runtime, cfg *groups.Config, group st
 		return nil, err
 	}
 	port := ports[svc.Name]
+	if groups.ServiceUsesPublicURL(svc) {
+		groups.RecordPublicURL(group, svc.Name, public)
+	}
 	return runsreg.Spawn(ctx, rt, spawn.Request{
 		Argv:     argv,
 		Cwd:      cwd,
@@ -555,9 +558,10 @@ func cachedSnapshot(rt *daemon.Runtime) state.Snapshot {
 func resolveConfig(rt *daemon.Runtime, name, configPath *string) (*groups.Config, error) {
 	if configPath != nil && strings.TrimSpace(*configPath) != "" {
 		path := strings.TrimSpace(*configPath)
-		if cfg, ok := rt.Scanner.ConfigAt(path); ok {
-			return cfg, nil
-		}
+		// Read from disk every time, not from the copy the scanner holds:
+		// the file watcher reloads it a moment after an edit, and `sonar up`
+		// run in that moment would start the services the file used to
+		// declare. The caller named the file; it gets the file as it is.
 		if err := rt.Scanner.LoadConfig(path); err != nil {
 			var bad *groups.ConfigError
 			if errors.As(err, &bad) {
