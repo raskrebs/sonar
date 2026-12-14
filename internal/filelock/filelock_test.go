@@ -36,29 +36,39 @@ func TestTryLockRefusedWhileHeld(t *testing.T) {
 	_ = Unlock(b)
 }
 
-func TestLockWaitsForRelease(t *testing.T) {
+func TestTryLockWorksOnAReadOnlyHandle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.lock")
+	open(t, path) // create it
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := TryLock(f); err != nil {
+		t.Fatalf("TryLock on a read-only handle: %v", err)
+	}
+	if err := TryLock(open(t, path)); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second TryLock = %v, want ErrLocked", err)
+	}
+	_ = Unlock(f)
+}
+
+func TestLockWaitsThenGivesUp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.lock")
 	a, b := open(t, path), open(t, path)
-	if err := Lock(a); err != nil {
+	if err := TryLock(a); err != nil {
 		t.Fatal(err)
 	}
-	got := make(chan error, 1)
-	go func() { got <- Lock(b) }()
-	select {
-	case err := <-got:
-		t.Fatalf("Lock returned while the lock was held: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	if err := Lock(b, 50*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("Lock while held = %v, want ErrLocked", err)
 	}
-	if err := Unlock(a); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-got:
-		if err != nil {
-			t.Fatalf("Lock: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Lock still waiting after the holder released")
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = Unlock(a)
+	}()
+	if err := Lock(b, 5*time.Second); err != nil {
+		t.Fatalf("Lock after the holder let go: %v", err)
 	}
 	_ = Unlock(b)
 }

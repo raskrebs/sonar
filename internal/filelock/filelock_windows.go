@@ -4,6 +4,7 @@ package filelock
 
 import (
 	"errors"
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -31,27 +32,23 @@ func lockRange() *windows.Overlapped {
 	return &windows.Overlapped{Offset: lockOffsetLow, OffsetHigh: lockOffsetHigh}
 }
 
-// Lock takes an exclusive lock on f, waiting for as long as another handle
-// holds it. f must be opened for synchronous I/O, as os.OpenFile does.
-func Lock(f *os.File) error {
-	return windows.LockFileEx(windows.Handle(f.Fd()),
-		windows.LOCKFILE_EXCLUSIVE_LOCK,
-		0, lockBytesLow, lockBytesHigh, lockRange())
-}
-
 // TryLock takes an exclusive lock on f without waiting. It returns ErrLocked
-// when another handle holds it.
+// when another handle holds it, and an error wrapping ErrUnsupported when the
+// filesystem cannot lock. f may be open read-only.
 func TryLock(f *os.File) error {
 	err := windows.LockFileEx(windows.Handle(f.Fd()),
 		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
 		0, lockBytesLow, lockBytesHigh, lockRange())
-	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_IO_PENDING) {
+	switch {
+	case errors.Is(err, windows.ERROR_LOCK_VIOLATION), errors.Is(err, windows.ERROR_IO_PENDING):
 		return ErrLocked
+	case errors.Is(err, windows.ERROR_NOT_SUPPORTED), errors.Is(err, windows.ERROR_INVALID_FUNCTION):
+		return fmt.Errorf("%w: %w", ErrUnsupported, err)
 	}
 	return err
 }
 
-// Unlock releases a lock taken with Lock or TryLock.
+// Unlock releases a lock taken with TryLock.
 func Unlock(f *os.File) error {
 	return windows.UnlockFileEx(windows.Handle(f.Fd()), 0,
 		lockBytesLow, lockBytesHigh, lockRange())
