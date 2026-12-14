@@ -584,8 +584,16 @@ func (l *live) onStatus(s tunnel.Status) {
 	case tunnel.StateDegraded:
 		// The service stopped listening. The relay answers 503 for up to
 		// ninety seconds, which is what a dev-server restart costs.
-		l.setStatus("degraded", "the shared service is not answering")
-		l.append(time.Now(), "degraded: the shared service is not answering")
+		// A project share follows its entry route's service: name it, so
+		// "not answering" does not read as the whole project being down.
+		reason := "the shared service is not answering"
+		l.mu.Lock()
+		if entry := entryRouteService(l.share.Routes); entry != "" {
+			reason = entry + " (the entry route) is not answering; the share ends if it stays down"
+		}
+		l.mu.Unlock()
+		l.setStatus("degraded", reason)
+		l.append(time.Now(), "degraded: "+reason)
 	case tunnel.StateStopped:
 		// finished() writes the real reason; this only fills in when the run
 		// ends without one.

@@ -1021,6 +1021,10 @@ type ShareCreateParams struct {
 	// share_routes decide which path goes to which service, behind one
 	// address.
 	Group *string `json:"group,omitempty"`
+	// ConfigPath names the project by its sonar.yaml instead of by name,
+	// which is how a CLI run inside a checkout says "this one": a linked
+	// worktree's group and the main checkout's share a repository name.
+	ConfigPath *string `json:"config_path,omitempty"`
 	// Check runs the checks a group share makes and reports them, without
 	// sharing anything. Only with Group.
 	Check bool `json:"check,omitempty"`

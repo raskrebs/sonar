@@ -2,6 +2,7 @@ package share
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,5 +209,42 @@ func TestAProjectShareAndAServiceShareKeepTwoURLs(t *testing.T) {
 	}
 	if single.URL == project.URL {
 		t.Fatalf("both shares got %s", single.URL)
+	}
+}
+
+func TestAWorktreeIsNamedByItsConfig(t *testing.T) {
+	e := newEnv(t)
+	snap := projectSnapshot(t, notesYAML, map[string]int{"api": 8123, "web": 3000})
+	// The worktree is the group with the config; the main checkout has none.
+	wt := snap.Groups[0]
+	wt.Name, wt.Worktree = "notes@feat", "feat"
+	main := state.Group{Host: state.LocalhostName, Name: "notes", Repo: "notes", RootDir: ptr("/src/notes")}
+	snap.Groups = []state.Group{main, wt}
+
+	_, _, _, err := e.m.CreateGroup(context.Background(), snap, groupParams(true))
+	if codeOf(t, err) != rpc.CodeInvalidParams {
+		t.Fatalf("err = %v", err)
+	}
+	var re *rpc.Error
+	errors.As(err, &re)
+	if !strings.Contains(re.Data.Hint, "`sonar share notes@feat`") {
+		t.Fatalf("hint = %q, want it to name the worktree", re.Data.Hint)
+	}
+
+	_, _, checks, err := e.m.CreateGroup(context.Background(), snap,
+		rpc.ShareCreateParams{ConfigPath: wt.ConfigPath, Check: true})
+	if err != nil || len(failed(checks)) != 0 {
+		t.Fatalf("by config path: %v, failed %v", err, failed(checks))
+	}
+}
+
+func TestTheLimitNamesAProjectShareByItsProject(t *testing.T) {
+	var body limitBody
+	body.Live.ServiceName = GroupService
+	body.Live.Repo, body.Live.Worktree = "notes", "notes@feat"
+	body.Live.URL = "https://x.share.test"
+	got := limitDetail(body)
+	if got != "already sharing the project notes@feat at https://x.share.test" {
+		t.Fatalf("detail = %q", got)
 	}
 }

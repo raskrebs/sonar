@@ -417,6 +417,7 @@ and releases nothing.
 sonar share 3000 --public       # one port, one URL
 sonar share notes --check       # is the project ready? publishes nothing
 sonar share notes --public      # the whole project, one URL, path-routed
+sonar share --public            # the project in the nearest sonar.yaml; use this in a worktree
 sonar share --list
 sonar share notes --stop
 ```
@@ -455,6 +456,10 @@ How a request is routed:
   upgrades keep the connection open to one service.
 - `strip: true` removes the prefix and sends `X-Forwarded-Prefix`; the
   service must then build its links from that or be told its root path.
+
+A name is matched exactly: `notes` is the main checkout, `notes@feat` the
+`feat` worktree. Routes are read when the share starts; after editing
+`share_routes`, stop the share and share again.
 
 `${public_url}` is the share URL while the project is shared and the entry
 route's local URL otherwise. It is read when a service starts, so a service

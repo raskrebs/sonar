@@ -151,6 +151,17 @@ func (m *Manager) publish(ctx context.Context, req publishRequest, t target) (sh
 
 func limitDetail(body limitBody) string {
 	what := body.Live.ServiceName
+	if what == GroupService {
+		// A whole-project share: its key's service is the "*" sentinel,
+		// which means nothing to a person. The project is its worktree
+		// column, the group name.
+		what = "the project " + body.Live.Worktree
+		if body.Live.Worktree == "" {
+			what = "the project " + body.Live.Repo
+		}
+		body.Live.Repo = ""
+		body.Live.ProjectRoot = ""
+	}
 	if what == "" {
 		what = body.Live.Slug
 	}

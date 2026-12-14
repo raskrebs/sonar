@@ -4066,6 +4066,9 @@
         "group": {
           "type": "string"
         },
+        "config_path": {
+          "type": "string"
+        },
         "check": {
           "type": "boolean"
         }

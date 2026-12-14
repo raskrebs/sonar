@@ -63,7 +63,11 @@ func (c *client) forward(ctx context.Context, stream *yamux.Stream) {
 	local, err := dialer.DialContext(ctx, "tcp", rt.addr)
 	if err != nil {
 		c.log.Warn("the shared app did not answer", "addr", rt.addr, "err", err)
-		writeGatewayError(stream, rt.addr)
+		service := ""
+		if c.grouped {
+			service = rt.Service
+		}
+		writeGatewayError(stream, rt.addr, service)
 		entry.Err = err
 		c.logRequest(entry, started)
 		return
@@ -189,9 +193,18 @@ func isUpgrade(req *http.Request) bool {
 // writeGatewayError answers on the stream itself, so a visitor sees why rather
 // than a bare connection reset. This is the common failure by far: the dev
 // server was stopped and the share was not.
-func writeGatewayError(w io.Writer, addr string) {
+//
+// In a project share, the one service behind the route is named: the others
+// may be running fine, and "the app is not running" would send a visitor, or
+// the person sharing, looking in the wrong place.
+func writeGatewayError(w io.Writer, addr, service string) {
 	body := fmt.Sprintf("Nothing is listening on %s.\n\n"+
 		"The shared app is not running on this machine any more.\n", addr)
+	if service != "" {
+		body = fmt.Sprintf("Nothing is listening on %s.\n\n"+
+			"The %s service of this shared project is not running, so the paths\n"+
+			"routed to it cannot be answered. The rest of the project may still work.\n", addr, service)
+	}
 	fmt.Fprintf(w, "HTTP/1.1 502 Bad Gateway\r\n"+
 		"Content-Type: text/plain; charset=utf-8\r\n"+
 		"Content-Length: %d\r\n"+

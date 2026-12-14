@@ -227,3 +227,24 @@ func TestLivenessFollowsTheEntryRoute(t *testing.T) {
 		t.Errorf("entry port %d, want the shortest prefix's", got)
 	}
 }
+
+// One stopped service is named in its route's 502: the rest of the project is
+// still up, and "the app is not running" would say otherwise.
+func TestAStoppedRouteNamesItsService(t *testing.T) {
+	web, _ := namedApp(t, "web")
+	api, _ := namedApp(t, "api")
+	apiPort := appPort(t, api)
+	rs := runRouted(t, []Route{
+		{Prefix: "/", Port: appPort(t, web), Service: "web"},
+		{Prefix: "/api", Port: apiPort, Service: "api"},
+	})
+	api.Close()
+
+	resp, body := rs.get(t, "/api/x")
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "The api service") {
+		t.Fatalf("GET /api/x: %d %q", resp.StatusCode, body)
+	}
+	if resp, body := rs.get(t, "/"); resp.StatusCode != http.StatusOK || body != "web / prefix=" {
+		t.Fatalf("GET /: %d %q", resp.StatusCode, body)
+	}
+}

@@ -136,7 +136,7 @@ func handleCreate(ctx context.Context, req *daemon.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.Group != nil {
+	if p.Group != nil || p.ConfigPath != nil {
 		share, notes, checks, err := m.CreateGroup(ctx, snap, p)
 		if err != nil {
 			return nil, err

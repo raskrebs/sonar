@@ -63,7 +63,10 @@ var shareCmd = &cobra.Command{
 		"Name a project instead of a port to share all of it behind one address:\n" +
 		"the share_routes in its sonar.yaml decide which path goes to which\n" +
 		"service, and services with no route stay private. --check runs the\n" +
-		"same checks without sharing anything.\n\n" +
+		"same checks without sharing anything. With no argument, the project is\n" +
+		"the one in the nearest sonar.yaml, which is how to name a worktree.\n" +
+		"Routes are read when the share starts: after editing share_routes, stop\n" +
+		"the share and share again.\n\n" +
 		"The daemon holds the share, so this command prints the URL and exits.\n" +
 		"The share ends when the service stops, or when the TTL runs out.",
 	Args: cobra.MaximumNArgs(1),
@@ -108,11 +111,23 @@ func runShare(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(args) == 0 {
-		return errors.New("which port or project? try `sonar share 3000 --public` or `sonar share myapp --public`")
+		// No argument shares the project this directory belongs to, the
+		// way `sonar up` and `sonar down` act on the nearest sonar.yaml. It
+		// is the unambiguous way to name a linked worktree.
+		wd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		cfg, err := nearestConfig(wd, "name what to share: `sonar share 3000 --public` or `sonar share myapp --public`")
+		if err != nil {
+			return err
+		}
+		return shareProjectRun(ctx, rpc.ShareCreateParams{ConfigPath: &cfg.Path})
 	}
 	port, err := strconv.Atoi(args[0])
 	if err != nil {
-		return shareProjectRun(ctx, args[0])
+		project := args[0]
+		return shareProjectRun(ctx, rpc.ShareCreateParams{Group: &project})
 	}
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("%q is not a port", args[0])
@@ -617,8 +632,8 @@ func shareIn(err error) *state.Share {
 var stdinIsTerminal = func() bool { return isatty.IsTerminal(os.Stdin.Fd()) }
 
 // shareProjectRun shares a whole project, or with --check only checks it.
-func shareProjectRun(ctx context.Context, project string) error {
-	params := rpc.ShareCreateParams{Group: &project, Check: shareCheck, Replace: shareReplace}
+func shareProjectRun(ctx context.Context, params rpc.ShareCreateParams) error {
+	params.Check, params.Replace = shareCheck, shareReplace
 	if !shareCheck {
 		reach, err := reachFrom()
 		if err != nil {
@@ -663,6 +678,12 @@ func shareProjectRun(ctx context.Context, project string) error {
 		fmt.Printf("\n  %s\n\n", display.Red(fmt.Sprintf("Not shared. Fix %d %s and run again.", failed, pluralWord(failed, "problem"))))
 		return errSilent
 	}
+	project := ""
+	if res.Share.TargetGroup != nil {
+		project = *res.Share.TargetGroup
+	} else if params.Group != nil {
+		project = *params.Group
+	}
 	printProjectShare(res.Share, project)
 	printNotes(res.Notes)
 	return nil
@@ -705,6 +726,7 @@ func printProjectShare(s state.Share, project string) {
 	fmt.Println()
 	fmt.Println(display.Dim("  Anyone with this link can reach these routes while the share is live."))
 	fmt.Println(display.Dim("  Every other service of the project stays private."))
+	fmt.Println(display.Dim("  The routes are fixed until the share stops; edits to share_routes need a re-share."))
 	fmt.Println(display.Dim("  " + expiryLine(s)))
 	if s.Status == "connecting" {
 		fmt.Println()

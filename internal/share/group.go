@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,7 +90,11 @@ func (m *Manager) CreateGroup(ctx context.Context, snap state.Snapshot, p rpc.Sh
 		ttl = normalized
 	}
 
-	plan, err := m.planGroup(ctx, snap, strings.TrimSpace(*p.Group))
+	name, err := groupFor(snap, p)
+	if err != nil {
+		return state.Share{}, nil, nil, err
+	}
+	plan, err := m.planGroup(ctx, snap, name)
 	if err != nil {
 		return state.Share{}, nil, nil, err
 	}
@@ -208,9 +213,15 @@ func (m *Manager) planGroup(ctx context.Context, snap state.Snapshot, name strin
 			fmt.Sprintf("no project here is called %q", name), projectHint(snap))
 	}
 	if group.ConfigPath == nil || *group.ConfigPath == "" {
+		hint := "run `sonar init` in the project, add share_routes, and commit the file"
+		if others := checkoutsWithConfig(snap, group); len(others) > 0 {
+			hint = fmt.Sprintf("%s is the checkout at %s; %s of the same repository %s one: `sonar share %s`, "+
+				"or run `sonar share` inside the checkout you mean",
+				group.Name, rootOf(group), strings.Join(others, ", "),
+				plural(len(others), "has", "have"), others[0])
+		}
 		return nil, rpc.NewError(rpc.CodeInvalidParams,
-			fmt.Sprintf("%s has no sonar.yaml, so it has no share_routes", group.Name),
-			"run `sonar init` in the project, add share_routes, and commit the file")
+			fmt.Sprintf("%s has no sonar.yaml, so it has no share_routes", group.Name), hint)
 	}
 	cfg, err := groups.Load(*group.ConfigPath)
 	if err != nil {
@@ -298,6 +309,65 @@ func (m *Manager) PublicURL(group string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// groupFor is the group a project share names: by its sonar.yaml when the
+// caller gave one (a CLI run inside a checkout), else by name. A name is
+// matched exactly and never widened to another checkout of the repository:
+// which checkout is shared decides which code and which ports are public.
+func groupFor(snap state.Snapshot, p rpc.ShareCreateParams) (string, error) {
+	if p.ConfigPath == nil || strings.TrimSpace(*p.ConfigPath) == "" {
+		if p.Group == nil {
+			return "", nil
+		}
+		return strings.TrimSpace(*p.Group), nil
+	}
+	want := filepath.Clean(*p.ConfigPath)
+	for _, g := range snap.Groups {
+		if state.IsLocalhost(g.Host) && g.ConfigPath != nil && filepath.Clean(*g.ConfigPath) == want {
+			return g.Name, nil
+		}
+	}
+	return "", rpc.NewError(rpc.CodeNotFound,
+		fmt.Sprintf("the daemon knows no project for %s", want),
+		"run `sonar up` here first, so the daemon has read the file and started the services")
+}
+
+// checkoutsWithConfig are the other checkouts of g's repository that have a
+// sonar.yaml, for the hint when g itself has none.
+func checkoutsWithConfig(snap state.Snapshot, g state.Group) []string {
+	var out []string
+	for _, o := range snap.Groups {
+		if o.Name == g.Name || !state.IsLocalhost(o.Host) || o.Repo != g.Repo {
+			continue
+		}
+		if o.ConfigPath != nil && *o.ConfigPath != "" {
+			out = append(out, o.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func rootOf(g state.Group) string {
+	if g.RootDir != nil && *g.RootDir != "" {
+		return *g.RootDir
+	}
+	return "an unknown path"
+}
+
+// entryRouteService is the service a project share's liveness follows: the
+// "/" route's, else the first route's. Empty for a share of one port.
+func entryRouteService(rs []state.ShareRoute) string {
+	for _, r := range rs {
+		if r.Prefix == "/" {
+			return r.Service
+		}
+	}
+	if len(rs) == 0 {
+		return ""
+	}
+	return rs[0].Service
 }
 
 func entryPort(rs []state.ShareRoute) int {
