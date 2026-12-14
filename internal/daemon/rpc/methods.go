@@ -1062,6 +1062,9 @@ type ShareStopParams struct {
 type ShareStopResult struct {
 	MutationResult
 	Stopped []string `json:"stopped"`
+	// Notes are sentences about what the stop leaves behind: a service of a
+	// stopped project share that still holds the share URL in ${public_url}.
+	Notes []string `json:"notes,omitempty"`
 }
 
 type ShareListResult struct {

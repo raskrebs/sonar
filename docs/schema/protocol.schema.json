@@ -4234,6 +4234,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object",

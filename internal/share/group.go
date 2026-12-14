@@ -90,18 +90,14 @@ func (m *Manager) CreateGroup(ctx context.Context, snap state.Snapshot, p rpc.Sh
 		ttl = normalized
 	}
 
-	name, err := groupFor(snap, p)
+	chosen, err := groupFor(snap, p)
 	if err != nil {
 		return state.Share{}, nil, nil, err
 	}
-	plan, err := m.planGroup(ctx, snap, name)
+	plan, err := m.planGroup(ctx, snap, chosen)
 	if err != nil {
 		return state.Share{}, nil, nil, err
 	}
-	if p.Check || !plan.ok() {
-		return state.Share{}, nil, plan.checks, nil
-	}
-
 	t := target{
 		Group:    plan.group.Name,
 		Repo:     strings.TrimSpace(plan.group.Repo),
@@ -109,13 +105,34 @@ func (m *Manager) CreateGroup(ctx context.Context, snap state.Snapshot, p rpc.Sh
 		Service:  GroupService,
 		Port:     entryPort(plan.routes),
 	}
+	existing, isLiveShare := m.liveFor(t)
+	stale := isLiveShare && !sameRoutes(existing.snapshot().Routes, plan.routes)
+	if p.Check || !plan.ok() {
+		if p.Check && stale {
+			// Routes are fixed while a share runs: the file and the live
+			// share disagree, and only a re-share settles it.
+			plan.fail("the live share still has the routes it started with, not the ones in "+relPath(plan.cfg),
+				"run `sonar share --public` again: it applies the new routes and keeps the URL")
+		}
+		return state.Share{}, nil, plan.checks, nil
+	}
 	if t.Repo == "" {
 		return state.Share{}, nil, plan.checks, rpc.NewError(rpc.CodeInvalidParams,
 			"this project has no repository to key its address on",
 			"a whole-project share keeps the same URL per checkout, which needs a git repository")
 	}
-	if existing, ok := m.liveFor(t); ok {
+	if isLiveShare && !stale {
 		return existing.snapshot(), nil, plan.checks, nil
+	}
+	if stale {
+		// Sharing again after editing share_routes applies them. The
+		// reservation keeps the slug, so the URL does not change; visitors
+		// see the share drop for the moment it takes to reconnect.
+		id := existing.snapshot().ID
+		if _, err := m.Stop(ctx, rpc.ShareStopParams{ID: &id}); err != nil {
+			return state.Share{}, nil, plan.checks, err
+		}
+		existing.wait()
 	}
 
 	req, err := m.request(t, ttl, p.Replace)
@@ -185,7 +202,8 @@ func (m *Manager) CreateGroup(ctx context.Context, snap state.Snapshot, p rpc.Sh
 	}
 
 	var notes []string
-	if len(plan.restart) > 0 {
+	if restart := stalePublicURL(plan.group.Name, plan.restart, l.snapshot().URL); len(restart) > 0 {
+		plan.restart = restart
 		only := strings.Join(plan.restart, ",")
 		notes = append(notes, fmt.Sprintf(
 			"%s %s ${public_url} and still %s the old address. Restart to give %s the share URL:",
@@ -202,16 +220,7 @@ func (m *Manager) CreateGroup(ctx context.Context, snap state.Snapshot, p rpc.Sh
 // planGroup resolves a group to its routes and runs every check. An error is
 // a project that cannot be planned at all (no such group, no sonar.yaml); a
 // failed check is a plan that is not ok.
-func (m *Manager) planGroup(ctx context.Context, snap state.Snapshot, name string) (*groupPlan, error) {
-	if name == "" {
-		return nil, rpc.NewError(rpc.CodeInvalidParams, "name the project to share",
-			"`sonar share <project> --public`, where <project> is a name from `sonar list`")
-	}
-	group, ok := groupNamed(snap, name)
-	if !ok {
-		return nil, rpc.NewError(rpc.CodeNotFound,
-			fmt.Sprintf("no project here is called %q", name), projectHint(snap))
-	}
+func (m *Manager) planGroup(ctx context.Context, snap state.Snapshot, group state.Group) (*groupPlan, error) {
 	if group.ConfigPath == nil || *group.ConfigPath == "" {
 		hint := "run `sonar init` in the project, add share_routes, and commit the file"
 		if others := checkoutsWithConfig(snap, group); len(others) > 0 {
@@ -244,7 +253,7 @@ func (m *Manager) planGroup(ctx context.Context, snap state.Snapshot, name strin
 		switch {
 		case !found || !row.Running || port == 0:
 			plan.fail(fmt.Sprintf("%-8s → %s is not running", r.Prefix, r.Service),
-				"start it with `sonar up`, then share again")
+				fmt.Sprintf("start it with `sonar up --only %s`, then share again", r.Service))
 			continue
 		}
 		res, perr := m.probeFn(ctx, net.JoinHostPort("localhost", strconv.Itoa(port)))
@@ -278,6 +287,12 @@ func (m *Manager) planGroup(ctx context.Context, snap state.Snapshot, name strin
 	if len(private) > 0 {
 		plan.pass(fmt.Sprintf("%s %s no route and %s private", strings.Join(private, ", "),
 			plural(len(private), "has", "have"), plural(len(private), "stays", "stay")))
+	} else {
+		plan.pass("every service with a port has a route; nothing else of the project stays private")
+	}
+	if entry, ok := cfg.ShareRoutes.Entry(); ok && entry.Prefix != "/" {
+		plan.pass(fmt.Sprintf("there is no / route: %s is the entry route the share's liveness follows, "+
+			"and a path no route covers answers 404", entry.Prefix))
 	}
 
 	for _, s := range cfg.Services {
@@ -291,8 +306,23 @@ func (m *Manager) planGroup(ctx context.Context, snap state.Snapshot, name strin
 	}
 	if len(plan.restart) > 0 {
 		sort.Strings(plan.restart)
-		plan.pass(fmt.Sprintf("%s %s ${public_url}; restart after sharing to pick up the address",
-			strings.Join(plan.restart, ", "), plural(len(plan.restart), "reads", "read")))
+		if url, ok := m.PublicURL(group.Name); ok {
+			// Shared already: only the services started before the share
+			// still hold the local address.
+			stale := stalePublicURL(group.Name, plan.restart, url)
+			if len(stale) > 0 {
+				plan.pass(fmt.Sprintf("%s %s ${public_url} and still %s the address from before the share; restart to update",
+					strings.Join(stale, ", "), plural(len(stale), "reads", "read"), plural(len(stale), "has", "have")))
+			} else {
+				plan.pass(fmt.Sprintf("%s %s ${public_url} and already %s the share URL",
+					strings.Join(plan.restart, ", "), plural(len(plan.restart), "reads", "read"), plural(len(plan.restart), "has", "have")))
+			}
+		} else {
+			plan.pass(fmt.Sprintf("%s %s ${public_url}; restart after sharing to pick up the address",
+				strings.Join(plan.restart, ", "), plural(len(plan.restart), "reads", "read")))
+		}
+	} else if len(publicReaders(cfg)) == 0 {
+		plan.pass("no service reads ${public_url}")
 	}
 	return plan, nil
 }
@@ -315,22 +345,39 @@ func (m *Manager) PublicURL(group string) (string, bool) {
 // caller gave one (a CLI run inside a checkout), else by name. A name is
 // matched exactly and never widened to another checkout of the repository:
 // which checkout is shared decides which code and which ports are public.
-func groupFor(snap state.Snapshot, p rpc.ShareCreateParams) (string, error) {
-	if p.ConfigPath == nil || strings.TrimSpace(*p.ConfigPath) == "" {
-		if p.Group == nil {
-			return "", nil
+//
+// A sonar.yaml the daemon has not seen yet (a project that never ran) is
+// still planned, from the file: every route then fails as not running, and
+// the file's own problems are reported, which is what --check is for.
+func groupFor(snap state.Snapshot, p rpc.ShareCreateParams) (state.Group, error) {
+	if p.ConfigPath != nil && strings.TrimSpace(*p.ConfigPath) != "" {
+		want := filepath.Clean(*p.ConfigPath)
+		for _, g := range snap.Groups {
+			if state.IsLocalhost(g.Host) && g.ConfigPath != nil && filepath.Clean(*g.ConfigPath) == want {
+				return g, nil
+			}
 		}
-		return strings.TrimSpace(*p.Group), nil
-	}
-	want := filepath.Clean(*p.ConfigPath)
-	for _, g := range snap.Groups {
-		if state.IsLocalhost(g.Host) && g.ConfigPath != nil && filepath.Clean(*g.ConfigPath) == want {
-			return g.Name, nil
+		cfg, err := groups.Load(want)
+		if err != nil {
+			return state.Group{}, rpc.NewError(rpc.CodeInvalidParams, err.Error(), "fix the file and try again")
 		}
+		root := filepath.Dir(want)
+		return state.Group{Host: state.LocalhostName, Name: cfg.Name, RootDir: &root, ConfigPath: &want}, nil
 	}
-	return "", rpc.NewError(rpc.CodeNotFound,
-		fmt.Sprintf("the daemon knows no project for %s", want),
-		"run `sonar up` here first, so the daemon has read the file and started the services")
+	name := ""
+	if p.Group != nil {
+		name = strings.TrimSpace(*p.Group)
+	}
+	if name == "" {
+		return state.Group{}, rpc.NewError(rpc.CodeInvalidParams, "name the project to share",
+			"`sonar share <project> --public`, or `sonar share --public` inside the project")
+	}
+	g, ok := groupNamed(snap, name)
+	if !ok {
+		return state.Group{}, rpc.NewError(rpc.CodeNotFound,
+			fmt.Sprintf("no project here is called %q", name), projectHint(snap))
+	}
+	return g, nil
 }
 
 // checkoutsWithConfig are the other checkouts of g's repository that have a
@@ -354,6 +401,51 @@ func rootOf(g state.Group) string {
 		return *g.RootDir
 	}
 	return "an unknown path"
+}
+
+// stalePublicURL is the subset of services that were not started with url as
+// their ${public_url}: the ones a restart would change. A service sonar has
+// no record of is included, since its address is unknown.
+func stalePublicURL(group string, services []string, url string) []string {
+	var out []string
+	for _, s := range services {
+		if got, ok := groups.StartedWithPublicURL(group, s); !ok || got != url {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func publicReaders(cfg *groups.Config) []string {
+	var out []string
+	for _, s := range cfg.Services {
+		if groups.ServiceUsesPublicURL(s) {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+// sameRoutes reports whether a live share routes exactly as a plan would:
+// the same prefixes to the same services on the same ports, stripped alike.
+func sameRoutes(a, b []state.ShareRoute) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	key := func(r state.ShareRoute) string {
+		return fmt.Sprintf("%s\x00%s\x00%d\x00%t", r.Prefix, r.Service, r.Port, r.Strip)
+	}
+	seen := map[string]int{}
+	for _, r := range a {
+		seen[key(r)]++
+	}
+	for _, r := range b {
+		if seen[key(r)] == 0 {
+			return false
+		}
+		seen[key(r)]--
+	}
+	return true
 }
 
 // entryRouteService is the service a project share's liveness follows: the
@@ -443,4 +535,48 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// wait blocks until the share's tunnel has returned, or a few seconds: a
+// re-share must not have two tunnels for one slug.
+func (l *live) wait() {
+	if l.done == nil {
+		return
+	}
+	select {
+	case <-l.done:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// stoppedProjectNotes says which running services of a stopped project share
+// still hold its URL in ${public_url}: an auth base URL or a trusted origin
+// pointing at an address that now answers 410.
+func stoppedProjectNotes(snap state.Snapshot, sh state.Share) []string {
+	if len(sh.Routes) == 0 || sh.TargetGroup == nil || sh.URL == "" {
+		return nil
+	}
+	group, ok := groupNamed(snap, *sh.TargetGroup)
+	if !ok {
+		return nil
+	}
+	var holding []string
+	for _, s := range group.Services {
+		if !s.Running {
+			continue
+		}
+		if got, ok := groups.StartedWithPublicURL(group.Name, s.Name); ok && got == sh.URL {
+			holding = append(holding, s.Name)
+		}
+	}
+	if len(holding) == 0 {
+		return nil
+	}
+	sort.Strings(holding)
+	only := strings.Join(holding, ",")
+	return []string{
+		fmt.Sprintf("%s still %s the share URL in ${public_url}. Restart to give %s the local address again:",
+			strings.Join(holding, ", "), plural(len(holding), "has", "have"), plural(len(holding), "it", "them")),
+		fmt.Sprintf("sonar down --only %s && sonar up --only %s", only, only),
+	}
 }

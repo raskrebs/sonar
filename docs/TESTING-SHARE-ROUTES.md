@@ -18,7 +18,9 @@ scripts/dev.sh versions
 Each build lands in `~/.sonar-dev/versions/<label>/`. `scripts/dev.sh use <label>`
 switches between them and restarts the dev daemon on the new one. The version
 string says which build is running: `sonar version` prints
-`dev-<label>-<commit>[-dirty]`.
+`dev-<label>-<commit>[-dirty]`. A worktree on a detached HEAD (what
+`git worktree add` does with a remote branch) is labelled after the remote
+branch it is on.
 
 ## Use it
 
@@ -41,6 +43,12 @@ To use the desktop app with the dev daemon, quit the desktop app, then run
 | Relay sign-in | **shared** (the keychain), so it is the same account | |
 | `~/.config/sonar/config.yaml` | **shared** | |
 
+The environment, not the binary, decides which daemon a command talks to.
+In a shell that ran `dev.sh env`, the installed binary (say
+`/opt/homebrew/bin/sonar`) also talks to the dev daemon, and `sonar share
+--list` looks the same from both. `sonar daemon status` prints the version
+and socket, so use it to check which one you are on.
+
 Run the projects you test only under the dev daemon. Two daemons that each
 start the same project would fight over its ports.
 
@@ -56,6 +64,17 @@ so stop that one first.
 - `scripts/dev.sh reset` deletes the dev state and keeps the builds.
 - A state is also a `sonar.yaml`. Commit each variant on a branch of the test
   project, and switch branches to switch states.
+
+## Naming the project
+
+Inside the checkout you are testing, run `sonar share --check` or
+`sonar share --public` with no name: it shares that checkout. In a linked
+worktree the project's name is `<name>@<worktree>` (`sonar groups` lists
+them); the bare name from `sonar.yaml` also means the worktree while you are
+inside it, and the main checkout anywhere else.
+
+The first visit to a share shows the relay's "You are about to open a
+developer preview" page. Continue past it to reach the project.
 
 ## What to try, per project
 

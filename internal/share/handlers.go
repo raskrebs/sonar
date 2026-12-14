@@ -177,13 +177,26 @@ func handleStop(ctx context.Context, req *daemon.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	before := map[string]state.Share{}
+	for _, sh := range m.List() {
+		before[sh.ID] = sh
+	}
 	stopped, err := m.Stop(ctx, p)
 	if err != nil {
 		return nil, err
 	}
+	var notes []string
+	if snap, err := snapshot(req); err == nil {
+		for _, id := range stopped {
+			if sh, ok := before[id]; ok {
+				notes = append(notes, stoppedProjectNotes(snap, sh)...)
+			}
+		}
+	}
 	return rpc.ShareStopResult{
 		MutationResult: rpc.MutationResult{OK: true},
 		Stopped:        stopped,
+		Notes:          notes,
 	}, nil
 }
 

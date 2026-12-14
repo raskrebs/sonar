@@ -75,7 +75,16 @@ cmd_build() {
 	if [ -z "$ref" ] && [ -n "$(git -C "$src" status --porcelain)" ]; then
 		dirty="-dirty"
 	fi
-	label="${label:-${ref:-$(git -C "$src" rev-parse --abbrev-ref HEAD)}}"
+	if [ -z "$label" ] && [ -z "$ref" ]; then
+		label="$(git -C "$src" rev-parse --abbrev-ref HEAD)"
+		if [ "$label" = HEAD ]; then
+			# A detached HEAD, as `git worktree add <dir> <remote branch>`
+			# leaves it: name the build after the remote branch it is on.
+			label="$(git -C "$src" branch -r --points-at HEAD --format='%(refname:lstrip=3)' | grep -v '^HEAD$' | head -n1)"
+			label="${label:-detached-$sha}"
+		fi
+	fi
+	label="${label:-$ref}"
 	label="${label//\//-}"
 	local out="$DEV_HOME/versions/$label"
 	mkdir -p "$out"

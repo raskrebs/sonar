@@ -141,3 +141,10 @@ func TestAnEditKeepsShareRoutes(t *testing.T) {
 		t.Errorf("after the edit: name %q, routes %+v", cfg.Name, cfg.ShareRoutes)
 	}
 }
+
+func TestRefusesPrefixesThatDifferOnlyInCase(t *testing.T) {
+	_, err := Parse("/p/sonar.yaml", []byte("name: x\nshare_routes:\n  /api: web\n  /API: web\nservices:\n  - name: web\n    port: 3000\n"))
+	if err == nil || !strings.Contains(err.Error(), "differ only in case") {
+		t.Fatalf("err = %v", err)
+	}
+}

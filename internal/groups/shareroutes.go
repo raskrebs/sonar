@@ -169,8 +169,16 @@ func routePathOK(p string) bool {
 func (c *Config) shareRouteProblems() []string {
 	var problems []string
 	where := FieldShareRoutes
+	folded := map[string]string{}
 	for _, route := range c.ShareRoutes {
 		p := route.Prefix
+		// Routing is case-sensitive, as paths are. Two prefixes that differ
+		// only in case are almost always one route written twice, and
+		// which one a visitor reaches would depend on how they typed it.
+		if other, ok := folded[strings.ToLower(p)]; ok && other != p {
+			problems = append(problems, fmt.Sprintf("%s: %q and %q differ only in case; routing is case-sensitive, so keep one", where, other, p))
+		}
+		folded[strings.ToLower(p)] = p
 		switch {
 		case !strings.HasPrefix(p, "/"):
 			problems = append(problems, fmt.Sprintf("%s: %q must start with /", where, p))
@@ -277,4 +285,27 @@ func (c *Config) publicURLProblems() []string {
 		}
 	}
 	return out
+}
+
+// startedWith remembers the ${public_url} each running service was started
+// with, keyed by group and service, so the share can say exactly which
+// services hold an address that is no longer the right one: the local one
+// after a share starts, the share's after it stops. A service with no entry
+// is unknown and is assumed to need a restart.
+var startedWith sync.Map
+
+func startedKey(group, service string) string { return group + "\x00" + service }
+
+// RecordPublicURL notes the ${public_url} a service of group was started with.
+func RecordPublicURL(group, service, url string) {
+	startedWith.Store(startedKey(group, service), url)
+}
+
+// StartedWithPublicURL is the ${public_url} a service was last started with.
+func StartedWithPublicURL(group, service string) (string, bool) {
+	v, ok := startedWith.Load(startedKey(group, service))
+	if !ok {
+		return "", false
+	}
+	return v.(string), true
 }

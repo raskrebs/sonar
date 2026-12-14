@@ -307,7 +307,17 @@ func (m *Manager) viewToShare(v shareView, reach string) state.Share {
 		CreatedAt:  v.CreatedAt,
 		BytesOut:   v.BytesOut,
 	}
-	if v.ServiceName != "" {
+	switch {
+	case v.ServiceName == GroupService:
+		// A whole-project share: "*" is the relay key's sentinel, not a
+		// service anyone named. The project is the key's worktree column,
+		// which holds the group name.
+		group := v.Worktree
+		if group == "" {
+			group = v.Repo
+		}
+		out.TargetGroup = &group
+	case v.ServiceName != "":
 		name := v.ServiceName
 		out.TargetService = &name
 	}

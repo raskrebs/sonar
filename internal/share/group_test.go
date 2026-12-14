@@ -248,3 +248,42 @@ func TestTheLimitNamesAProjectShareByItsProject(t *testing.T) {
 		t.Fatalf("detail = %q", got)
 	}
 }
+
+func TestSharingAgainAppliesChangedRoutesOnTheSameURL(t *testing.T) {
+	e := newEnv(t)
+	snap := projectSnapshot(t, notesYAML, map[string]int{"api": 8123, "web": 3000})
+	ctx := context.Background()
+
+	first, _, _, err := e.m.CreateGroup(ctx, snap, groupParams(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// share_routes edited while shared: /api is dropped.
+	path := *snap.Groups[0].ConfigPath
+	if err := os.WriteFile(path, []byte(strings.Replace(notesYAML, "  /api: api\n", "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, checks, err := e.m.CreateGroup(ctx, snap, rpc.ShareCreateParams{Group: ptr("notes"), Check: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := failed(checks); len(f) != 1 || !strings.Contains(f[0], "routes it started with") {
+		t.Fatalf("check on a stale share: failed = %v", f)
+	}
+
+	again, _, _, err := e.m.CreateGroup(ctx, snap, groupParams(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.URL != first.URL || len(again.Routes) != 1 {
+		t.Fatalf("re-share = %s %+v, want %s with one route", again.URL, again.Routes, first.URL)
+	}
+	cfgs := e.dialer.configs()
+	if len(cfgs) != 2 || len(cfgs[1].Routes) != 1 {
+		t.Fatalf("tunnels = %+v", cfgs)
+	}
+	if n := len(e.m.List()); n != 1 {
+		t.Fatalf("%d shares listed after the re-share, want 1", n)
+	}
+}

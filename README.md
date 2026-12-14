@@ -456,10 +456,21 @@ How a request is routed:
   upgrades keep the connection open to one service.
 - `strip: true` removes the prefix and sends `X-Forwarded-Prefix`; the
   service must then build its links from that or be told its root path.
+- The service sees `Host: localhost:<port>`, which is what dev servers'
+  host checks expect, so it cannot learn the public host from `Host`: use
+  `${public_url}`. `X-Forwarded-Proto: https` and `X-Forwarded-For: <visitor>`
+  are set.
+- A project share's status follows its entry route (`/`, or the first
+  route). While that service is down the whole share answers 503, and if it
+  stays down for 90 seconds the share ends. Another route's service being
+  down only makes that route answer 502, naming the service.
 
-A name is matched exactly: `notes` is the main checkout, `notes@feat` the
-`feat` worktree. Routes are read when the share starts; after editing
-`share_routes`, stop the share and share again.
+Inside a checkout, `sonar share --public` (or the name its `sonar.yaml`
+declares) shares that checkout. Elsewhere a name is matched exactly: `notes`
+is the main checkout, `notes@feat` the `feat` worktree. Routes are fixed while
+the share runs; after editing `share_routes`, run the same `sonar share`
+again: it applies them and keeps the URL. `--check` says when the live share
+and the file disagree.
 
 `${public_url}` is the share URL while the project is shared and the entry
 route's local URL otherwise. It is read when a service starts, so a service
@@ -468,7 +479,29 @@ the command that restarts them. What the app needs to do is the same on every
 stack: the browser uses relative paths (`/api/...`), server-side code uses
 `${svc.url}`, and anything that needs a full address (OAuth callbacks, emailed
 links, CORS) reads `${public_url}`. Do not trust "the request came from
-localhost": through a share, every visitor does.
+localhost": through a share, every visitor does. `sonar share --stop` names
+the services still holding the share URL, the same way.
+
+`${public_url}` needs a sonar that knows it. An older sonar passes unknown
+references through as written, so the app receives the text
+`${public_url}`, and one that validates its URL will refuse to start. Until
+everyone who runs the project has upgraded, keep the committed file on
+`${web.url}` (the entry service's URL) and use `${public_url}` only where you
+share.
+
+What a share exposes is what its routed services serve, including what they
+reach for you:
+
+- A dev proxy forwards past `share_routes`. Vite's `server.proxy` matches
+  keys as string prefixes, so `/apix` can reach a backend the share has no
+  route for. Anchor the keys (`'^/api(/|$)'`) and point them at
+  `${server.url}`, not a fixed port.
+- A dev server serves source. Vite behind `/` answers `/src/**` and
+  `/@fs/<absolute path>/**`, and its error pages print absolute paths from
+  your home directory. It still refuses `.env`. Share a production build
+  when the source should stay private.
+- "Local only" switches (a one-click dev sign-in, an admin bypass) are on
+  for every visitor, because every visitor is local.
 
 `--check` runs every check `--public` would and prints them: the file is
 valid, each routed service is running and answers plain HTTP, which services

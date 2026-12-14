@@ -87,7 +87,7 @@ func init() {
 	shareCmd.Flags().BoolVar(&shareLAN, "lan", false,
 		"Reachable by everyone on this network (not built yet)")
 	shareCmd.Flags().StringVar(&shareTTL, "ttl", "",
-		`How long the share lives: "while-it-runs" (default), "1h" or "24h"`)
+		`How long the share lives: "while-it-runs" (default; ends when the service stops, and after 8h at most), "1h" or "24h"`)
 	shareCmd.Flags().BoolVar(&shareReplace, "replace", false,
 		"Stop whatever is already shared and share this instead")
 	shareCmd.Flags().BoolVar(&shareStop, "stop", false,
@@ -127,6 +127,15 @@ func runShare(cmd *cobra.Command, args []string) error {
 	port, err := strconv.Atoi(args[0])
 	if err != nil {
 		project := args[0]
+		// Inside a checkout, the name its sonar.yaml declares means this
+		// checkout. A linked worktree's group is <name>@<worktree>, so the
+		// bare name would otherwise reach the main checkout, which is not
+		// the code the person is looking at.
+		if wd, err := os.Getwd(); err == nil {
+			if cfg, err := nearestConfig(wd, ""); err == nil && cfg.Name == project {
+				return shareProjectRun(ctx, rpc.ShareCreateParams{Group: &project, ConfigPath: &cfg.Path})
+			}
+		}
 		return shareProjectRun(ctx, rpc.ShareCreateParams{Group: &project})
 	}
 	if port < 1 || port > 65535 {
@@ -292,7 +301,9 @@ func describeShare(s state.Share) string {
 	if what == "" {
 		what = "a service"
 	}
-	if s.Repo != "" && s.Repo != what {
+	if s.TargetService == nil && s.TargetGroup != nil && what == *s.TargetGroup && s.Repo != "" {
+		what = "the project " + what
+	} else if s.Repo != "" && s.Repo != what {
 		what += " (" + s.Repo + ")"
 	}
 	if s.URL != "" {
@@ -406,6 +417,17 @@ func shareListRun(ctx context.Context) error {
 		fmt.Println(display.Dim("Nothing is shared from this machine."))
 		return nil
 	}
+	// A project share's status follows its entry route only, so each route
+	// is checked against what is listening: a stopped /api shows here, not
+	// only to a visitor. Nil when the port table cannot be read; the routes
+	// are then listed without a state.
+	var listening map[int]bool
+	if rows, err := daemonList(ctx, c, rpc.PortsListParams{All: true}); err == nil {
+		listening = map[int]bool{}
+		for _, row := range rows {
+			listening[row.Port] = true
+		}
+	}
 	for _, s := range res.Shares {
 		status := s.Status
 		if s.StatusReason != "" {
@@ -425,7 +447,11 @@ func shareListRun(ctx context.Context) error {
 			if r.Strip {
 				strip = display.Dim(" (prefix stripped)")
 			}
-			fmt.Printf("    %-8s %s %s :%d%s\n", r.Prefix, display.Dim("→"), r.Service, r.Port, strip)
+			down := ""
+			if listening != nil && !listening[r.Port] {
+				down = "  " + display.Red("not running")
+			}
+			fmt.Printf("    %-8s %s %s :%d%s%s\n", r.Prefix, display.Dim("→"), r.Service, r.Port, strip, down)
 		}
 	}
 	return nil
@@ -466,6 +492,10 @@ func shareStopRun(ctx context.Context, args []string) error {
 		fmt.Println("Share stopped. The URL is still reserved to you; share it again to get it back.")
 	default:
 		fmt.Printf("%d shares stopped. Their URLs are still reserved to you.\n", len(res.Stopped))
+	}
+	if len(res.Notes) > 0 {
+		printNotes(res.Notes)
+		fmt.Println()
 	}
 	return nil
 }
@@ -558,7 +588,7 @@ func expiryLine(s state.Share) string {
 	if left <= 0 {
 		return "It ends when " + what + "."
 	}
-	return fmt.Sprintf("It ends when %s, or in %s.", what, humanDuration(left))
+	return fmt.Sprintf("It ends when %s, or in %s, whichever comes first.", what, humanDuration(left))
 }
 
 func entryRoute(rs []state.ShareRoute) string {
