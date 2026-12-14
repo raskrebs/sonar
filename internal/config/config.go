@@ -291,18 +291,42 @@ const template = `# sonar configuration
 
 // WriteTemplate writes a commented starter config to Path(), creating the
 // parent directory if needed. It refuses to overwrite an existing file unless
-// force is true.
+// force is true; a forced overwrite leaves the old file at BackupPath().
 func WriteTemplate(force bool) error {
-	path := Path()
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	if !force {
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("config already exists at %s (use --force to overwrite)", path)
+		if _, err := os.Stat(Path()); err == nil {
+			return fmt.Errorf("config already exists at %s (use --force to overwrite)", Path())
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("could not create config directory: %w", err)
+	return writeTemplateLocked()
+}
+
+// ReplaceWithTemplate renames the config to Path()+suffix and writes a fresh
+// template in its place, returning where the old file went. Both steps happen
+// under the write lock, so no concurrent Apply can write into the gap and then
+// be overwritten by the template.
+func ReplaceWithTemplate(suffix string) (string, error) {
+	unlock, err := lock()
+	if err != nil {
+		return "", err
 	}
-	if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
+	defer unlock()
+
+	moved := Path() + suffix
+	if err := os.Rename(Path(), moved); err != nil {
+		return "", fmt.Errorf("could not move %s aside: %w", Path(), err)
+	}
+	return moved, writeTemplateLocked()
+}
+
+func writeTemplateLocked() error {
+	if err := writeLocked([]byte(template)); err != nil {
 		return fmt.Errorf("could not write config: %w", err)
 	}
 	return nil
