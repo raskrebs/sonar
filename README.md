@@ -313,8 +313,11 @@ daemon).
 `${port}` and `${url}` (`http://localhost:<port>`) are the service's own;
 `${<service>.port}` and `${<service>.url}` are another's. They work in `cmd`
 and in `env`. A reference to a service that is not in the file, or to one with
-no port, is an error when the file is loaded. Anything else between `${` and
-`}`, like `${HOME}`, is left exactly as written.
+no port, is an error when the file is loaded, and so is any other reference
+that starts with a lowercase letter (`${public_urll}`, or one only a newer
+sonar knows): lowercase names are sonar's, and an app should never receive
+one as text. A name that starts any other way, like `${HOME}`, is left
+exactly as written.
 
 `sonar.yml` is read if that is how you spell it; `sonar init` always writes
 `sonar.yaml`. The file used to be the dotfile `.sonar.yaml`, and that name

@@ -127,6 +127,12 @@ func (c *Config) ServiceNamed(name string) (Service, bool) {
 	return Service{}, false
 }
 
+// isSonarRefName reports whether the text between ${ and } is in sonar's
+// namespace: it starts with a lowercase letter.
+func isSonarRefName(inner string) bool {
+	return inner != "" && inner[0] >= 'a' && inner[0] <= 'z'
+}
+
 // refProblems checks every reference in a service's cmd and env: each has to
 // name a service in this file, and that service has to have a port.
 func (c *Config) refProblems(s Service, where string) []string {
@@ -135,6 +141,16 @@ func (c *Config) refProblems(s Service, where string) []string {
 		for _, m := range refPattern.FindAllStringSubmatch(text, -1) {
 			svc, _, ok := parseRef(m[1])
 			if !ok {
+				// A lowercase name is sonar's namespace: a reference this
+				// build does not know is a typo, or one added by a newer
+				// sonar, and either way the app must not receive it as
+				// text. Uppercase names (${HOME}, ${NODE_ENV}) are the
+				// shell's and pass through untouched.
+				if m[1] != RefPublicURL && isSonarRefName(m[1]) {
+					out = append(out, fmt.Sprintf("%s: %s %s is not a reference sonar knows; "+
+						"sonar's are ${port}, ${url}, ${<service>.port}, ${<service>.url} and ${public_url} "+
+						"(a newer sonar may know more)", where, field, m[0]))
+				}
 				continue
 			}
 			target, found := s, true

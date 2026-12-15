@@ -148,3 +148,17 @@ func TestRefusesPrefixesThatDifferOnlyInCase(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestALowercaseUnknownReferenceIsAnError(t *testing.T) {
+	file := func(env string) []byte {
+		return []byte("name: x\nshare_routes:\n  /: web\nservices:\n  - name: web\n    port: 3000\n    env:\n      A: " + env + "\n")
+	}
+	if _, err := Parse("/p/sonar.yaml", file("${public_urll}")); err == nil || !strings.Contains(err.Error(), "not a reference sonar knows") {
+		t.Fatalf("a misspelt reference: err = %v", err)
+	}
+	for _, ok := range []string{"${public_url}", "${HOME}/x", "${NODE_ENV}", "${web.url}"} {
+		if _, err := Parse("/p/sonar.yaml", file(ok)); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+}
