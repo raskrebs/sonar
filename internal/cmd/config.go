@@ -169,7 +169,8 @@ func runConfigGet(out, errOut io.Writer, key string) error {
 		return err
 	}
 	v, ok := config.Lookup(m, path)
-	if !ok {
+	if !ok || v == nil {
+		// An explicit null loads exactly like a missing key.
 		if def, has := config.Defaults[strings.Join(path, ".")]; has {
 			fmt.Fprintln(out, def)
 			fmt.Fprintf(errOut, "(not set in %s; this is the default)\n", config.Path())
