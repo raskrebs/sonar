@@ -47,6 +47,13 @@ func init() {
 	daemon.RegisterHandler("share.logs", handleLogs)
 	daemon.RegisterCapability("share")
 
+	// A live share holds the daemon up past daemon.idle_timeout. Without
+	// this, a share made from the CLI (or left behind when the app quit)
+	// died with the daemon once nobody had called it for the timeout.
+	daemon.KeepAwakeWhile(func() bool {
+		m := Current()
+		return m != nil && m.Active()
+	})
 	daemon.OnStart(start)
 	daemon.OnShutdown(func(bool) {
 		if m := Current(); m != nil {

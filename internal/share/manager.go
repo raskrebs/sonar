@@ -391,6 +391,21 @@ func (m *Manager) List() []state.Share {
 	return out
 }
 
+// Active reports whether this daemon is holding at least one live share. The
+// idle watchdog asks it (see handlers.go): a share keeps the daemon up, and
+// the relay — which ends a share at its expiry or on `share.stop` — is what
+// decides how long that is.
+func (m *Manager) Active() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.shares {
+		if isLive(l.snapshot().Status) {
+			return true
+		}
+	}
+	return false
+}
+
 // Extend is `share.extend`: a new expiry, and the same URL.
 func (m *Manager) Extend(ctx context.Context, p rpc.ShareExtendParams) (state.Share, error) {
 	ttl, ok := NormalizeTTL(p.TTL)
