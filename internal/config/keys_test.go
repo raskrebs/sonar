@@ -48,3 +48,17 @@ func TestDefaultsMatchTheResolvers(t *testing.T) {
 		t.Error("an interval default drifted")
 	}
 }
+
+func TestShortDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		30 * time.Minute:       "30m",
+		24 * time.Hour:         "24h",
+		90 * time.Minute:       "1h30m",
+		time.Second:            "1s",
+		250 * time.Millisecond: "250ms",
+	} {
+		if got := shortDuration(d); got != want {
+			t.Errorf("shortDuration(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
