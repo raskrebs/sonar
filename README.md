@@ -765,9 +765,11 @@ its clients — useful for a second isolated instance. The socket is created
 0600 in a 0700 directory, so only you can talk to it. Only one daemon runs at a
 time; a socket left behind by a crash is cleaned up on the next start.
 
-The daemon stops on its own after 30 minutes with no clients and no
-subscribers. Set `daemon.idle_timeout` in the config file to change that, or
-`0` to keep it running.
+The daemon stops on its own after 30 minutes with no clients, no subscribers
+and no live share. A share holds the daemon up for as long as it is live, so its
+URL keeps answering until the relay ends it or you stop it. Change the timeout
+with `sonar config set daemon.idle_timeout 2h` (`0` keeps the daemon running),
+then `sonar daemon restart`.
 
 Ports are scanned every 2 seconds while something is changing; when nothing is,
 the scanner slows itself down to 5 seconds with a subscriber connected and 10
@@ -802,7 +804,14 @@ sonar config init
 
 ```sh
 sonar config edit       # open it in $EDITOR
+sonar config get daemon.idle_timeout      # prints the default when unset
+sonar config set daemon.idle_timeout 2h   # validated; config.yaml.bak keeps the old file
+sonar config unset daemon.idle_timeout
 ```
+
+`set` reads the value as YAML (`0`, `false`, `[port, pid]`) and refuses a key
+sonar does not know, so a typo is caught rather than silently ignored. It
+rewrites the file, so comments in it are not kept.
 
 ```yaml
 list:

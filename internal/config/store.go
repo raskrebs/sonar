@@ -57,7 +57,8 @@ func Apply(patch map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	merged := merge(current, patch)
-	if err := validateMap(merged); err != nil {
+	_, touchesRemote := patch["remote"]
+	if err := validateMap(merged, touchesRemote); err != nil {
 		return nil, err
 	}
 	if err := Save(merged); err != nil {
@@ -147,8 +148,9 @@ func merge(base, patch map[string]any) map[string]any {
 }
 
 // validateMap checks that a merged config still decodes into Config and that
-// every setting is one this build accepts.
-func validateMap(m map[string]any) error {
+// every setting is one this build accepts. checkHosts adds the remote-host
+// checks, for a write that changes `remote`.
+func validateMap(m map[string]any, checkHosts bool) error {
 	body, err := yaml.Marshal(denormalize(m))
 	if err != nil {
 		return fmt.Errorf("encoding the config: %w", err)
@@ -157,7 +159,17 @@ func validateMap(m map[string]any) error {
 	if err := yaml.Unmarshal(body, cfg); err != nil {
 		return fmt.Errorf("the merged config is not valid: %w", err)
 	}
-	if warnings := validate(cfg); len(warnings) > 0 {
+	warnings := validate(cfg)
+	// Load drops a bad remote host with only a warning; a write that changes
+	// the hosts has to refuse it instead, or the host is saved and then
+	// silently missing. Only that write: a bad host already in the file must
+	// not block `sonar config set daemon.idle_timeout`, which Load would
+	// accept with the same warning.
+	if checkHosts {
+		_, hostWarnings := validateHosts(cfg.Remote.Hosts)
+		warnings = append(warnings, hostWarnings...)
+	}
+	if len(warnings) > 0 {
 		return fmt.Errorf("%s", strings.Join(warnings, "; "))
 	}
 	return nil

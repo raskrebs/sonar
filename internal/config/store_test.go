@@ -93,6 +93,48 @@ func TestApplyRejectsAnInvalidValueAndLeavesTheFileAlone(t *testing.T) {
 	}
 }
 
+// Load drops a bad remote host with a warning; a write must refuse it, or
+// `sonar config set remote.hosts …` saves a host that then never appears.
+func TestApplyRejectsAnInvalidRemoteHost(t *testing.T) {
+	tempHome(t)
+	bad := map[string]any{"remote": map[string]any{"hosts": []any{
+		map[string]any{"name": "Not A Name", "target": "deploy@example.com"},
+	}}}
+	if _, err := Apply(bad); err == nil {
+		t.Fatal("Apply accepted a remote host with an invalid name")
+	}
+	if _, err := os.Stat(Path()); !os.IsNotExist(err) {
+		t.Errorf("a refused write still created %s", Path())
+	}
+	good := map[string]any{"remote": map[string]any{"hosts": []any{
+		map[string]any{"name": "hetzner", "target": "deploy@example.com"},
+	}}}
+	if _, err := Apply(good); err != nil {
+		t.Fatalf("Apply refused a valid remote host: %v", err)
+	}
+}
+
+// A bad host already in the file is Load's warning to give, not a reason to
+// refuse a write that does not touch `remote`.
+func TestABadHostInTheFileDoesNotBlockOtherWrites(t *testing.T) {
+	tempHome(t)
+	if err := os.MkdirAll(filepath.Dir(Path()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "remote:\n  hosts:\n    - name: Not A Name\n      target: deploy@example.com\n"
+	if err := os.WriteFile(Path(), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(map[string]any{"daemon": map[string]any{"idle_timeout": "2h"}}); err != nil {
+		t.Fatalf("an unrelated write was refused over an existing bad host: %v", err)
+	}
+	if _, err := Apply(map[string]any{"remote": map[string]any{"hosts": []any{
+		map[string]any{"name": "Still Bad", "target": "x"},
+	}}}); err == nil {
+		t.Fatal("a write that sets a bad host was accepted")
+	}
+}
+
 func TestNumericKeysSurviveARoundTrip(t *testing.T) {
 	tempHome(t)
 	got, err := Apply(map[string]any{"services": map[string]any{"9000": "php-fpm"}})
