@@ -81,10 +81,10 @@ func TestTheRelaySettingLoadsFromTheConfigFile(t *testing.T) {
 // `sonar config set share.relay …` goes through the map store, and a value the
 // loader would only warn about is refused there instead of being written.
 func TestTheConfigStoreRefusesABadRelay(t *testing.T) {
-	if err := validateMap(map[string]any{"share": map[string]any{"relay": "nonsense"}}); err == nil {
+	if err := validateMap(map[string]any{"share": map[string]any{"relay": "nonsense"}}, false); err == nil {
 		t.Error("the config store accepted a relay that is not a URL")
 	}
-	if err := validateMap(map[string]any{"share": map[string]any{"relay": "https://relay.example"}}); err != nil {
+	if err := validateMap(map[string]any{"share": map[string]any{"relay": "https://relay.example"}}, false); err != nil {
 		t.Errorf("the config store refused a good relay: %v", err)
 	}
 }
