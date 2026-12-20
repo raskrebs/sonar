@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raskrebs/sonar/internal/filelock"
 	"github.com/raskrebs/sonar/internal/runs"
 )
 
@@ -38,7 +39,8 @@ func IsAlreadyRunning(err error) bool {
 //
 // Unix locks the whole file; Windows locks one byte far past the end of it,
 // because a Windows lock also blocks reads of the range it covers and the pid
-// has to stay readable while the lock is held (see lock_windows.go).
+// has to stay readable while the lock is held (see
+// internal/filelock/filelock_windows.go).
 type Lock struct {
 	path string
 	f    *os.File
@@ -68,10 +70,10 @@ func AcquireLock(path string) (*Lock, error) {
 	// has exited.
 	markNotInheritable(f)
 
-	if err := lockFile(f); err != nil {
+	if err := filelock.TryLock(f); err != nil {
 		pid := readLockPID(f)
 		f.Close()
-		if errors.Is(err, errLockBusy) {
+		if errors.Is(err, filelock.ErrLocked) {
 			return nil, &ErrAlreadyRunning{PID: pid, Path: path}
 		}
 		return nil, fmt.Errorf("locking %s: %w", path, err)
@@ -80,7 +82,7 @@ func AcquireLock(path string) (*Lock, error) {
 	// The lock is ours: replace whatever pid was in there with our own.
 	if err := f.Truncate(0); err == nil {
 		if _, err := f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0); err != nil {
-			unlockFile(f)
+			_ = filelock.Unlock(f)
 			f.Close()
 			return nil, fmt.Errorf("writing lock file: %w", err)
 		}
@@ -94,7 +96,7 @@ func (l *Lock) Release() error {
 	if l == nil || l.f == nil {
 		return nil
 	}
-	err := unlockFile(l.f)
+	err := filelock.Unlock(l.f)
 	l.f.Close()
 	l.f = nil
 	_ = os.Remove(l.path)

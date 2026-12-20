@@ -317,13 +317,9 @@ func runInstallSubcommand(parent *cobra.Command, args ...string) (string, error)
 // commented template in its place. The old file is kept: it is the only copy of
 // whatever the user meant to write.
 func fixBrokenConfig(context.Context, *cobra.Command) (string, error) {
-	path := config.Path()
 	stamp := time.Now().UTC().Format("20060102T150405Z")
-	moved := path + doctor.BrokenSuffix + stamp
-	if err := os.Rename(path, moved); err != nil {
-		return "", fmt.Errorf("could not move %s aside: %w", path, err)
-	}
-	if err := config.WriteTemplate(true); err != nil {
+	moved, err := config.ReplaceWithTemplate(doctor.BrokenSuffix + stamp)
+	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("moved the broken config to %s and wrote a fresh one", moved), nil
