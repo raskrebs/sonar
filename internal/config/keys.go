@@ -102,5 +102,12 @@ var Defaults = map[string]string{
 // ReadAtStartup reports whether the daemon only reads key when it starts, so
 // a change needs `sonar daemon restart`.
 func ReadAtStartup(path []string) bool {
-	return len(path) > 0 && (path[0] == "daemon" || path[0] == "claims" || path[0] == "share")
+	if len(path) == 0 {
+		return false
+	}
+	switch path[0] {
+	case "daemon", "claims", "share", "remote":
+		return true
+	}
+	return false
 }

@@ -160,3 +160,15 @@ func TestConfigSetRefusesBadInput(t *testing.T) {
 		t.Fatalf("services = %v, warnings %v", cfg.Services, warnings)
 	}
 }
+
+func TestConfigSetRemoteSaysToRestart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var out bytes.Buffer
+	if err := runConfigSet(&out, "remote.hosts", "[{name: hetzner, target: deploy@example.com}]"); err != nil {
+		t.Fatalf("set remote.hosts: %v", err)
+	}
+	if !strings.Contains(out.String(), "sonar daemon restart") {
+		t.Errorf("no restart hint for remote.hosts: %q", out.String())
+	}
+}
