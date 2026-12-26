@@ -211,6 +211,34 @@ func TestWorktreeNaming(t *testing.T) {
 		}
 	})
 
+	t.Run("a worktree's stale copy of a nested config never names it", func(t *testing.T) {
+		c := newCheckouts(t, "shop", "feat")
+		mainAPI, wtAPI := mkdir(t, c.main, "packages", "api"), mkdir(t, c.wt, "packages", "api")
+		writeFile(t, filepath.Join(mainAPI, ConfigName), "name: api\nports: [8000]\n")
+		writeFile(t, filepath.Join(wtAPI, ConfigName), "name: old-api\nports: [8000]\n")
+		wtNew := mkdir(t, c.wt, "packages", "new")
+		writeFile(t, filepath.Join(wtNew, ConfigName), "name: new\nports: [8100]\n")
+
+		x := NewIndex()
+		x.Observe(wtAPI)
+		x.Observe(wtNew)
+		if g, s := resolveOneAt(t, x, nativePort(8000, wtAPI)); g != "api@feat" || s != state.SourceFile {
+			t.Errorf("nested port = %q/%s, want api@feat/file", g, s)
+		}
+		// Only the worktree has this one, so its own file names it.
+		if g, _ := resolveOneAt(t, x, nativePort(8100, wtNew)); g != "new@feat" {
+			t.Errorf("nested port of a new package = %q, want new@feat", g)
+		}
+		// The main checkout's nested project came into view with the worktree's.
+		repos := map[string]string{}
+		for _, g := range Groups(nil, x) {
+			repos[g.Name] = g.Repo
+		}
+		if repos["api"] != "api" || repos["api@feat"] != "api" {
+			t.Errorf("repos = %v, want api and api@feat of api", repos)
+		}
+	})
+
 	t.Run("an alias names the project and every worktree", func(t *testing.T) {
 		c := newCheckouts(t, "app", "feat")
 		x := NewIndex()
