@@ -177,9 +177,10 @@ func (x *Index) CheckoutName(co Checkout) string {
 // checkout's root is that checkout's own, so it takes the checkout's group
 // name rather than its `name:` — which is exactly what keeps a worktree's copy
 // of a committed file from claiming the main checkout's name. A config below
-// the root is a nested project with a name of its own, qualified with the
-// worktree when it sits in one. A config outside any checkout is named by its
-// file.
+// the root is a nested project with a name of its own. In a linked worktree
+// that name comes from the main checkout's copy of the file, for the same
+// reason (see nameSource), and is qualified with the worktree. A config outside
+// any checkout is named by its file.
 func (x *Index) GroupOf(cfg *Config) string {
 	co, ok := Locate(cfg.Dir)
 	if !ok {
@@ -189,9 +190,30 @@ func (x *Index) GroupOf(cfg *Config) string {
 		return x.CheckoutName(co)
 	}
 	if co.Linked() {
-		return cfg.Name + "@" + co.Worktree
+		return x.nameSource(cfg).Name + "@" + co.Worktree
 	}
 	return cfg.Name
+}
+
+// nameSource is the config whose `name:` names the project cfg describes. For
+// a config in a linked worktree it is the one at the same relative path in the
+// main checkout; everywhere else, and when the main checkout has none there,
+// it is cfg itself.
+func (x *Index) nameSource(cfg *Config) *Config {
+	co, ok := Locate(cfg.Dir)
+	if !ok || !co.Linked() {
+		return cfg
+	}
+	rel, err := filepath.Rel(co.Root, cfg.Dir)
+	if err != nil {
+		return cfg
+	}
+	dir := filepath.Join(co.Main, rel)
+	x.probeDir(dir)
+	if main := x.At(dir); main != nil {
+		return main
+	}
+	return cfg
 }
 
 // NearestFor is Nearest confined to dir's own checkout when that checkout is a

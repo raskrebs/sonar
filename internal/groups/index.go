@@ -97,6 +97,11 @@ func (x *Index) Observe(dir string) {
 	cur := abs
 	for i := 0; i < maxWalk; i++ {
 		x.probeDir(cur)
+		if cfg := x.configs[cur]; cfg != nil {
+			// The same goes for a nested project: its config in the main
+			// checkout names it, so that one is indexed too.
+			x.nameSource(cfg)
+		}
 		if hasRoot && cur == root {
 			return
 		}

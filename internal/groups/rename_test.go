@@ -138,6 +138,58 @@ func TestPlanRenameConfigOutsideACheckout(t *testing.T) {
 	}
 }
 
+func TestPlanRenameNestedProject(t *testing.T) {
+	c := newCheckouts(t, "shop", "feat")
+	mainAPI, wtAPI := mkdir(t, c.main, "packages", "api"), mkdir(t, c.wt, "packages", "api")
+	writeFile(t, filepath.Join(mainAPI, ConfigName), "name: api\nports: [8000]\n")
+	writeFile(t, filepath.Join(wtAPI, ConfigName), "name: old-api\nports: [8000]\n")
+	wtNew := mkdir(t, c.wt, "packages", "new")
+	writeFile(t, filepath.Join(wtNew, ConfigName), "name: new\nports: [8100]\n")
+	x := NewIndex()
+	x.Observe(wtAPI)
+	x.Observe(wtNew)
+	gg := Groups(nil, x)
+
+	// Either checkout names the project, and both groups move.
+	for _, from := range []string{"api", "api@feat"} {
+		plan, err := PlanRename(gg, x, from, "backend")
+		if err != nil {
+			t.Fatalf("PlanRename(%s): %v", from, err)
+		}
+		if plan.ConfigPath != filepath.Join(mainAPI, ConfigName) || plan.Main != "" {
+			t.Errorf("%s: plan = %+v, want the main checkout's nested file", from, plan)
+		}
+		if len(plan.Renames) != 2 || plan.Renames["api"] != "backend" || plan.Renames["api@feat"] != "backend@feat" {
+			t.Errorf("%s: renames = %v", from, plan.Renames)
+		}
+	}
+
+	// A package only the worktree has is named by the worktree's file.
+	plan, err := PlanRename(gg, x, "new@feat", "fresh")
+	if err != nil {
+		t.Fatalf("PlanRename(new@feat): %v", err)
+	}
+	if plan.ConfigPath != filepath.Join(wtNew, ConfigName) || len(plan.Renames) != 1 || plan.Renames["new@feat"] != "fresh@feat" {
+		t.Errorf("plan = %+v", plan)
+	}
+
+	// Written to that file, the resolver agrees with the plan.
+	if _, err := SetConfigName(filepath.Join(mainAPI, ConfigName), "backend"); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.LoadFile(filepath.Join(mainAPI, ConfigName)); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := resolveOneAt(t, x, nativePort(8000, wtAPI)); g != "backend@feat" {
+		t.Errorf("after the rename = %q, want backend@feat", g)
+	}
+
+	// The same name again is a no-op.
+	if plan, err := PlanRename(Groups(nil, x), x, "backend@feat", "backend"); err != nil || len(plan.Renames) != 0 {
+		t.Errorf("same name = %+v, %v", plan, err)
+	}
+}
+
 func TestValidProjectName(t *testing.T) {
 	for _, name := range []string{"", "a@b", "a/b", `a\b`, "a b", "tab\tname"} {
 		if ValidProjectName(name) == nil {

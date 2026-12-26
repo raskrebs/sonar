@@ -16,7 +16,8 @@ type RenamePlan struct {
 	// Main is the main checkout's root, the key an alias is stored under. It is
 	// empty for a `sonar.yaml` project that is not a checkout's root.
 	Main string
-	// ConfigPath is the `sonar.yaml` to write the new `name:` into. Empty
+	// ConfigPath is the `sonar.yaml` to write the new `name:` into, always the
+	// main checkout's copy when a linked worktree has one too. Empty
 	// means the project has no file of its own and the name is stored as an
 	// alias of Main instead.
 	ConfigPath string
@@ -101,21 +102,12 @@ func PlanRename(gg []state.Group, x *Index, from, to string) (*RenamePlan, error
 			Msg:  from + " is named by the --group of the `sonar start` run in it, not by a project",
 			Hint: "restart the run with `sonar start --group " + to + "`"}
 	}
-	if g.ConfigPath != nil && !(inRepo && co.Linked()) {
+	if g.ConfigPath != nil {
 		if cfg, ok := x.ByPath(*g.ConfigPath); ok && x.GroupOf(cfg) == g.Name {
 			// A `sonar.yaml` project that is not a checkout's root: nested in
-			// one, or outside git altogether. Its file is its name.
-			plan := &RenamePlan{ConfigPath: cfg.Path, Project: to, Renames: map[string]string{}}
-			if from != to {
-				plan.Renames[from] = to
-			}
-			return plan, conflicts(gg, plan)
+			// one, or outside git altogether. A file is its name.
+			return planNested(gg, x, x.nameSource(cfg), to)
 		}
-	}
-	if inRepo && co.Linked() {
-		return nil, &RenameError{Kind: RenameRefused,
-			Msg:  from + " is a project nested in the worktree " + co.Worktree,
-			Hint: "rename it in the main checkout's copy of its " + ConfigName}
 	}
 	return nil, &RenameError{Kind: RenameRefused,
 		Msg:  from + " is not a git checkout or a " + ConfigName + " project, so it has no name to change",
@@ -146,6 +138,34 @@ func planProject(gg []state.Group, x *Index, main, to string) (*RenamePlan, erro
 		next := to
 		if hc.Linked() {
 			next = to + "@" + hc.Worktree
+		}
+		plan.Renames[h.Name] = next
+	}
+	return plan, conflicts(gg, plan)
+}
+
+// planNested renames the `sonar.yaml` project that source names, and with it
+// every published group that takes its name from that file: the project itself
+// and its copies in linked worktrees.
+func planNested(gg []state.Group, x *Index, source *Config, to string) (*RenamePlan, error) {
+	plan := &RenamePlan{ConfigPath: source.Path, Project: to, Renames: map[string]string{}}
+	if source.Name == to {
+		return plan, nil
+	}
+	for _, h := range gg {
+		if h.ConfigPath == nil {
+			continue
+		}
+		cfg, ok := x.ByPath(*h.ConfigPath)
+		if !ok || x.nameSource(cfg) != source || h.Name != x.GroupOf(cfg) {
+			continue
+		}
+		if h.Source == state.SourceManual {
+			return nil, refusedManual(h.Name)
+		}
+		next := to
+		if co, ok := Locate(cfg.Dir); ok && co.Linked() {
+			next = to + "@" + co.Worktree
 		}
 		plan.Renames[h.Name] = next
 	}
